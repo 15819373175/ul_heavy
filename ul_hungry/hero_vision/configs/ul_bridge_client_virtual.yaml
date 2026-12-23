@@ -1,0 +1,25 @@
+# Virtual-H723-only client settings. No real firing device may be connected.
+command_topic: "/ul/gimbal/command"
+feedback_topic: "/ul/gimbal/feedback"
+shoot_status_topic: "/ul/shoot/status"
+feedback_timeout_ms: 150
+shoot_status_timeout_ms: 200
+max_abs_pitch_deg: 60.0
+max_abs_yaw_velocity_deg_s: 720.0
+max_abs_yaw_acceleration_deg_s2: 20000.0
+max_yaw_jump_margin_deg: 5.0
+continuity_check_max_gap_s: 0.2
+feedback_recovery_samples: 2
+default_bullet_speed_mps: 25.0
+
+# 虚拟环境默认仍然不请求开火：硬件发射机构不存在。
+# 即使置 true，也还需要虚拟 H723 的 0x24 can_fire=1 且状态可信新鲜才会发 mode=2。
+launcher_installed: false
+target_stale_ms: 100
+require_bullet_speed_trusted: true
+# 虚拟 H723 目前上报 bullet_speed_mmps=0（协议未定），因此虚拟环境默认没有
+# 可信弹速；专项开火测试请用 ul_bridge_client_virtual_fire.yaml。
+fixed_bullet_speed_mps: 0.0
+fixed_bullet_speed_trusted: false
+fire_yaw_error_deg: 3.0
+fire_pitch_error_deg: 3.0

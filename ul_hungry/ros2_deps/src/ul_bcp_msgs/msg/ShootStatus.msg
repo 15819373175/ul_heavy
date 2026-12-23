@@ -1,0 +1,13 @@
+uint8 LAUNCHER_NOT_INSTALLED=0
+uint8 LAUNCHER_INSTALLED_UNLOCKED=1
+uint8 LAUNCHER_LOCKED_FIRST_SHOT_UNCONFIRMED=2
+uint8 LAUNCHER_VALID_FIRST_SHOT_CONFIRMED=3
+uint8 LAUNCHER_UNKNOWN_OR_FAULT=255
+
+builtin_interfaces/Time stamp
+bool trusted
+bool can_fire
+uint8 reject_reason
+uint32 bullet_speed_mmps
+uint8 launcher_state
+bool provisional_protocol

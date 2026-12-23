@@ -1,0 +1,21 @@
+--- a/hero_vision/CMakeLists.txt
++++ b/hero_vision/CMakeLists.txt
+@@ -43,6 +43,9 @@
+     PATHS
+         ${MVS_ROOT}/lib/64
+         ${MVS_ROOT}/lib
++        # [portable-patch] 允许直接使用工程内自带的相机 SDK（io/hikrobot/lib/<arch>）
++        ${MVS_ROOT}/lib/amd64
++        ${MVS_ROOT}/lib/arm64
+     REQUIRED
+ )
+ 
+@@ -721,7 +724,7 @@
+ # 让运行时能够找到海康相机 SDK 的动态库
+ # ==========================================
+ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+-    set(MVS_LIB_DIR "${MVS_ROOT}/lib/64")
++    set(MVS_LIB_DIR "${MVS_ROOT}/lib/64;${MVS_ROOT}/lib/amd64")
+ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+     set(MVS_LIB_DIR "${MVS_ROOT}/lib/arm64")
+ else()

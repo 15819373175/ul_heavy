@@ -1,0 +1,78 @@
+# =============================================================================
+# UL 英雄机器人 · 自瞄 / 开火请求配置（视觉侧）
+#
+# 视觉侧约定（与 H723 0x24 can_fire 握手）：
+#   1. 有有效目标且视觉自身开火条件通过 + 0x24 can_fire==1（可信、新鲜）：
+#      发 0x22 mode=2（控制并请求开火）；
+#   2. can_fire==0（或状态不可信/过期）：保持发送 0x22 目标角，但把 mode 从 2
+#      切回 1（继续跟踪、不请求开火）；不要停发 0x22，也不要发 mode=0，
+#      否则 150 ms 后云台会丢失目标；
+#   3. 无目标/不控制：mode=0；
+#   4. can_fire 恢复为 1 且目标仍有效：再切回 mode=2。
+# 视觉自身的目标/观测/弹道/弹速/MPC/到位/反馈/输出安全条件仍然保留，
+# 它们用于判断“目标是否有效/自瞄是否已到位”。
+#
+# 与 ul_bridge_client.yaml 的区别：
+#   - 两者当前都使用实弹开火参数（launcher_installed: true、固定弹速 25.0 m/s）；
+#   - 台架空车 / 禁止开火时必须显式把 launcher_installed 改为 false。
+#
+# Bridge 侧默认透明转发 0x22 vision_mode（含 mode=2），bridge_fire_gate_enforced=false；
+# 最终是否击发、摩擦轮/热量/裁判/武装等由 H723 电控根据 0x24 can_fire 决定。
+# 如需恢复旧版 Bridge 本地 FireGate 复核，再传 bridge_fire_gate_enforced:=true。
+#
+# ★ 弹速先使用固定值 25.0 m/s（见下文）；到位容差先沿用 3.0°，上弹前按手册复核。
+# ★ 回退到安全状态：将 launcher_installed 改为 false 后重启视觉；
+#   同时用遥控器 revoke 武装，让 H723 的 0x24 can_fire 立即变为 false。
+# =============================================================================
+command_topic: "/ul/gimbal/command"
+feedback_topic: "/ul/gimbal/feedback"
+shoot_status_topic: "/ul/shoot/status"
+
+feedback_timeout_ms: 150
+shoot_status_timeout_ms: 200
+# 0x24 实测弹速的独立有效期（ms）。与“状态帧时间”完全分离：只有 trusted 且
+# bullet_speed_mmps>0 的帧才刷新它，收到 0 弹速不会给旧测量续期。
+bullet_speed_measurement_timeout_ms: 200
+max_abs_pitch_deg: 60.0
+max_abs_yaw_velocity_deg_s: 720.0
+max_abs_yaw_acceleration_deg_s2: 20000.0
+max_yaw_jump_margin_deg: 5.0
+continuity_check_max_gap_s: 0.2
+feedback_recovery_samples: 2
+
+# 仅用于规划回退：不授予开火许可。
+default_bullet_speed_mps: 25.0
+
+# ─────────────────────────────────────────────────────────────────────────────
+# UL 普通自瞄火控（视觉侧）— 实弹
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 发射机构是否安装。true：视觉在自身到位条件满足且 can_fire==1 时允许发送 mode=2。
+launcher_installed: true
+
+# 是否要求 H723 的 0x24 can_fire=1 且可信、新鲜才发 mode=2。
+# 实车必须保持 true：can_fire==0/不可信/过期时客户端保持发送目标角但把 mode 降为 1。
+# false 仅保留给隔离台架测试；实车/实弹不得关闭。
+require_can_fire: true
+
+# 上一次“真实装甲板观测”的最大允许年龄（ms）。EKF 单独预测不能刷新该时间。
+target_stale_ms: 100
+
+# 只允许“可信弹速”开火：实测（0x24 bullet_speed_mmps>0）或下面显式验收的固定值。
+require_bullet_speed_trusted: true
+
+# 当前先用固定弹速（原配置已有的 25.0 m/s），不阻塞首次实弹验证。
+# H723 的 0x24 bullet_speed_mmps 目前恒发 0（无测速源），所以这里就是开火时的弹速来源；
+# fixed_bullet_speed_trusted=true 表示“先按该固定值验收”。
+# 后续若用测速仪/裁判系统/高速相机得到实测值，替换 25.0 即可；
+# 接入 0x24 测速源后应把 fixed_bullet_speed_trusted 改回 false。
+fixed_bullet_speed_mps: 25.0
+fixed_bullet_speed_trusted: true
+
+# 实车到位容差（度）：先用历史值 3.0，后续按《UL实弹自瞄调参与启动手册》§4.2 复核。
+# 同时会下发给 Planner 作为 gimbal_yaw/pitch 门限。
+fire_yaw_error_deg: 3.0
+fire_pitch_error_deg: 3.0
+
+# NOTE: 上位机自动开火总闸在 ul_bcp_bridge 的 auto_fire_enabled 参数，
+# 客户端不再拥有第二个总闸（原 allow_fire_requests 已删除）。

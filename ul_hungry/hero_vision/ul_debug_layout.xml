@@ -1,0 +1,159 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<root>
+ <tabbed_widget parent="main_window" name="Main Window">
+  <Tab tab_name="Aim" containers="1">
+   <Container>
+    <DockSplitter sizes="0.5;0.5" count="2" orientation="--">
+     <DockSplitter sizes="0.5;0.5" count="2" orientation="-">
+      <DockArea name="Yaw">
+       <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+        <range left="0.000000" right="10.000000" bottom="-180.000000" top="180.000000"/>
+        <limitY/>
+        <curve color="#1f77b4" name="/gimbal_yaw"/>
+        <curve color="#2ca02c" name="/target_yaw"/>
+        <curve color="#d62728" name="/plan_yaw"/>
+       </plot>
+      </DockArea>
+      <DockArea name="Pitch">
+       <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+        <range left="0.000000" right="10.000000" bottom="-45.000000" top="45.000000"/>
+        <limitY/>
+        <curve color="#1f77b4" name="/gimbal_pitch"/>
+        <curve color="#2ca02c" name="/target_pitch"/>
+        <curve color="#d62728" name="/plan_pitch"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+     <DockSplitter sizes="0.5;0.5" count="2" orientation="-">
+      <DockArea name="Errors">
+       <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+        <range left="0.000000" right="10.000000" bottom="0.000000" top="0.100000"/>
+        <limitY/>
+        <curve color="#ff7f0e" name="/plan_shoot_error"/>
+        <curve color="#9467bd" name="/gimbal_plan_error"/>
+        <curve color="#d62728" name="/gimbal_shoot_error"/>
+        <curve color="#8c564b" name="/mpc_tracking_error"/>
+       </plot>
+      </DockArea>
+      <DockArea name="Gates">
+       <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+        <range left="0.000000" right="10.000000" bottom="-0.500000" top="1.500000"/>
+        <limitY/>
+        <curve color="#1f77b4" name="/mpc_yaw_ok"/>
+        <curve color="#2ca02c" name="/mpc_pitch_ok"/>
+        <curve color="#ff7f0e" name="/gimbal_yaw_ok"/>
+        <curve color="#9467bd" name="/gimbal_pitch_ok"/>
+        <curve color="#d62728" name="/fire"/>
+       </plot>
+      </DockArea>
+     </DockSplitter>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="Fire" containers="1">
+   <Container>
+    <DockSplitter sizes="0.5;0.5" count="2" orientation="-">
+     <DockArea name="Fire Request Chain">
+      <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+       <range left="0.000000" right="10.000000" bottom="-0.500000" top="3.000000"/>
+       <limitY/>
+       <curve color="#1f77b4" name="/tx_0x22_mode"/>
+       <curve color="#2ca02c" name="/vision_wants_fire"/>
+       <curve color="#ff7f0e" name="/client_fire_request"/>
+       <curve color="#d62728" name="/shoot_can_fire"/>
+      </plot>
+     </DockArea>
+     <DockArea name="Modes">
+      <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+       <range left="0.000000" right="10.000000" bottom="-0.500000" top="3.500000"/>
+       <limitY/>
+       <curve color="#1f77b4" name="/mode"/>
+       <curve color="#2ca02c" name="/gimbal_mode"/>
+       <curve color="#ff7f0e" name="/gimbal_mode_raw"/>
+       <curve color="#d62728" name="/shoot_launcher_state"/>
+      </plot>
+     </DockArea>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <Tab tab_name="Comm" containers="1">
+   <Container>
+    <DockSplitter sizes="0.333333;0.333333;0.333334" count="3" orientation="-">
+     <DockArea name="Write / Receive Intervals">
+      <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+       <range left="0.000000" right="10.000000" bottom="0.000000" top="50.000000"/>
+       <limitY/>
+       <curve color="#1f77b4" name="/tx_0x22_interval_ms"/>
+       <curve color="#2ca02c" name="/rx_0x23_interval_ms"/>
+       <curve color="#d62728" name="/rx_0x24_interval_ms"/>
+      </plot>
+     </DockArea>
+     <DockArea name="Reject Reason">
+      <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+       <range left="0.000000" right="10.000000" bottom="-0.500000" top="12.000000"/>
+       <limitY/>
+       <curve color="#d62728" name="/shoot_reject_reason"/>
+       <curve color="#ff7f0e" name="/fire_reason"/>
+       <curve color="#2ca02c" name="/reject_reason_changes"/>
+      </plot>
+     </DockArea>
+     <DockArea name="Change Counters">
+      <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+       <range left="0.000000" right="10.000000" bottom="0.000000" top="10.000000"/>
+       <limitY/>
+       <curve color="#1f77b4" name="/vision_mode_changes"/>
+       <curve color="#2ca02c" name="/gimbal_mode_changes"/>
+       <curve color="#ff7f0e" name="/can_fire_changes"/>
+      </plot>
+     </DockArea>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <currentTabIndex index="0"/>
+ </tabbed_widget>
+ <use_relative_time_offset enabled="1"/>
+ <!-- - - - - - - - - - - - - - - - -->
+ <!-- - - - - - - - - - - - - - - - -->
+ <Plugins>
+  <plugin ID="DataLoad CSV">
+   <parameters delimiter="0" time_axis=""/>
+  </plugin>
+  <plugin ID="DataLoad MCAP"/>
+  <plugin ID="DataLoad ROS2 bags">
+   <use_header_stamp value="false"/>
+   <discard_large_arrays value="true"/>
+   <max_array_size value="100"/>
+   <boolean_strings_to_number value="true"/>
+   <remove_suffix_from_strings value="true"/>
+   <selected_topics value=""/>
+  </plugin>
+  <plugin ID="DataLoad ULog"/>
+  <plugin ID="MQTT Subscriber (Mosquitto)"/>
+  <plugin ID="ROS2 Topic Subscriber">
+   <use_header_stamp value="false"/>
+   <discard_large_arrays value="true"/>
+   <max_array_size value="100"/>
+   <boolean_strings_to_number value="true"/>
+   <remove_suffix_from_strings value="true"/>
+   <selected_topics value=""/>
+  </plugin>
+  <plugin ID="UDP Server"/>
+  <plugin ID="WebSocket Server"/>
+  <plugin ID="ZMQ Subscriber"/>
+  <plugin ID="Fast Fourier Transform"/>
+  <plugin ID="Quaternion to RPY"/>
+  <plugin ID="Reactive Script Editor">
+   <library code=""/>
+   <scripts/>
+  </plugin>
+  <plugin ID="CSV Exporter"/>
+  <plugin ID="ROS2 Topic Re-Publisher"/>
+ </Plugins>
+ <!-- - - - - - - - - - - - - - - - -->
+ <previouslyLoaded_Datafiles/>
+ <previouslyLoaded_Streamer name="UDP Server"/>
+ <!-- - - - - - - - - - - - - - - - -->
+ <customMathEquations/>
+ <snippets/>
+ <!-- - - - - - - - - - - - - - - - -->
+</root>

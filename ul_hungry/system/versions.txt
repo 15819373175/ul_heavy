@@ -1,0 +1,15 @@
+# 生成时间: 2026-11-29 16:34:29
+# 源机器: Linux ssy-TX-Gaming-FA608PM-FA608PM 6.8.0-138-generic #138~22.04.1-Ubuntu SMP PREEMPT_DYNAMIC Fri Aug  7 13:43:15 UTC  x86_64 x86_64 x86_64 GNU/Linux
+g++: g++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0
+cmake: cmake version 4.2.2
+pkg-config: 1.8.0
+OpenCV: 4.5.4
+Eigen3: #define EIGEN_WORLD_VERSION 3
+libceres-dev 2.0.0+dfsg1-5
+libeigen3-dev 3.4.0-2ubuntu2
+libfmt-dev 8.1.1+ds1-2
+libopencv-dev 4.5.4+dfsg-9ubuntu4
+libopenvino-2024.4.0 2024.4.0.16579
+libspdlog-dev 1:1.9.2+ds-0.2
+libyaml-cpp-dev 0.7.0+dfsg-8build1
+ros-humble-ros-base 0.10.0-1jammy.20260915.225919

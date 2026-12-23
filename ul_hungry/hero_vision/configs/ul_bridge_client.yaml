@@ -1,0 +1,57 @@
+# UL hero ROS2 bridge-client communication settings only.
+# Core vision, tracking, planner and ballistic parameters remain in the normal
+# standard*.yaml passed as the first positional argument to standard_mpc_ul.
+
+command_topic: "/ul/gimbal/command"
+feedback_topic: "/ul/gimbal/feedback"
+shoot_status_topic: "/ul/shoot/status"
+
+feedback_timeout_ms: 150
+shoot_status_timeout_ms: 200
+# 0x24 实测弹速的独立有效期（ms）。
+# 与“状态帧时间”完全分离：只有 trusted 且 bullet_speed_mmps>0 的帧才刷新它，
+# 收到 0 弹速不会给旧测量续期。缺省时等于 shoot_status_timeout_ms。
+bullet_speed_measurement_timeout_ms: 200
+max_abs_pitch_deg: 60.0
+max_abs_yaw_velocity_deg_s: 720.0
+max_abs_yaw_acceleration_deg_s2: 20000.0
+max_yaw_jump_margin_deg: 5.0
+continuity_check_max_gap_s: 0.2
+feedback_recovery_samples: 2
+
+# Explicit non-live-fire planning fallback. It is used only when no trusted
+# measured speed exists and no explicitly accepted fixed speed is configured.
+# A fallback value NEVER grants permission to fire on its own.
+default_bullet_speed_mps: 25.0
+
+# ─────────────────────────────────────────────────────────────────────────────
+# UL 普通自瞄火控（视觉侧）
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 发射机构是否安装。当前进入实弹自瞄识别开火测试，设为 true：
+# 视觉完成自身门限判定并收到可信新鲜的 0x24 can_fire=1 时，发 0x22 mode=2。
+# 台架空车/禁止开火时请改回 false。
+launcher_installed: true
+
+# 上一次“真实装甲板观测”的最大允许年龄（ms）。EKF 单独预测不能刷新该时间。
+target_stale_ms: 100
+
+# 是否要求弹速可信（实测或明确验收的固定值）才允许开火。
+# 默认 true：仅用 default_bullet_speed_mps 回退值时必须禁止开火。
+require_bullet_speed_trusted: true
+
+# 经过明确验收、允许使用的固定弹速。0 = 未配置。
+# 只有在 fixed_bullet_speed_trusted=true 时才会被当作可信弹速来源。
+# 当前 0x24 实测弹速为 0（未接测速源），先用固定值 25.0 m/s 作为可信弹速来源；
+# 接入可信实测弹速后，实测值优先于本固定值。
+fixed_bullet_speed_mps: 25.0
+fixed_bullet_speed_trusted: true
+
+# 实际云台 Yaw / Pitch 与射击目标的到位容差（度）。**待标定**，
+# 未在实车上验证命中精度前不得作为“已验证”结论引用。
+fire_yaw_error_deg: 3.0
+fire_pitch_error_deg: 3.0
+
+# NOTE: 客户端不再拥有第二个总闸。
+# ul_bcp_bridge 默认透明转发 mode=2（bridge_fire_gate_enforced=false），
+# 最终是否击发由 H723 根据 0x24 can_fire 与自身安全条件执行。
