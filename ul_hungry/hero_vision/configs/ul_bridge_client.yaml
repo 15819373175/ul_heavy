@@ -22,7 +22,7 @@ feedback_recovery_samples: 2
 # Explicit non-live-fire planning fallback. It is used only when no trusted
 # measured speed exists and no explicitly accepted fixed speed is configured.
 # A fallback value NEVER grants permission to fire on its own.
-default_bullet_speed_mps: 25.0
+default_bullet_speed_mps: 22.4
 
 # ─────────────────────────────────────────────────────────────────────────────
 # UL 普通自瞄火控（视觉侧）
@@ -42,9 +42,9 @@ require_bullet_speed_trusted: true
 
 # 经过明确验收、允许使用的固定弹速。0 = 未配置。
 # 只有在 fixed_bullet_speed_trusted=true 时才会被当作可信弹速来源。
-# 当前 0x24 实测弹速为 0（未接测速源），先用固定值 25.0 m/s 作为可信弹速来源；
+# 当前 0x24 实测弹速为 0（未接测速源），先用固定值 22.4 m/s 作为可信弹速来源；
 # 接入可信实测弹速后，实测值优先于本固定值。
-fixed_bullet_speed_mps: 25.0
+fixed_bullet_speed_mps: 22.4
 fixed_bullet_speed_trusted: true
 
 # 实际云台 Yaw / Pitch 与射击目标的到位容差（度）。**待标定**，

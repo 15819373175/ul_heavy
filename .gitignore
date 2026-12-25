@@ -46,3 +46,8 @@ third_party/
 h7_heavy_rtos-debug-vision-link/
 sp_vision_25-main/
 .vscode/
+
+# Run / calibration outputs
+pitch_runs/
+hero_vision/pitch_diag_aqHiUs/selftest/
+mv_cs020_chessboard_calibration/mv_cs020_chessboard/results/

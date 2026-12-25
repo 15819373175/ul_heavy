@@ -345,4 +345,22 @@ std::list<Armor> YOLOV8::postprocess(
   return parse(scale, output, bgr_img, frame_count);
 }
 
+void YOLOV8::set_roi(const cv::Rect & roi, bool enabled)
+{
+  roi_ = roi;
+  use_roi_ = enabled && roi.width > 0 && roi.height > 0;
+  offset_ = use_roi_ ? cv::Point2f(static_cast<float>(roi.x), static_cast<float>(roi.y))
+                     : cv::Point2f(0.0F, 0.0F);
+}
+
+cv::Rect YOLOV8::roi() const
+{
+  return roi_;
+}
+
+bool YOLOV8::use_roi() const
+{
+  return use_roi_;
+}
+
 }  // namespace auto_aim

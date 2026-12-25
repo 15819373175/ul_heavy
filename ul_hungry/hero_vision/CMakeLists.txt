@@ -155,6 +155,17 @@ add_sp_target(
     src/gimbal_follow_test.cpp
 )
 
+# 单板锁定测试：只锁定一块物理板，不切板，不使用车体多板 EKF 量测更新
+add_sp_target(
+    lock_plate_test
+    src/lock_plate_test.cpp
+)
+target_link_libraries(
+    lock_plate_test
+    PRIVATE
+        auto_buff
+)
+
 # 固定相机装甲板识别测试：只开相机 + YOLO，不打开云台串口、不启动 ROS2
 add_sp_target(
     armor_detect_test
@@ -201,6 +212,26 @@ if(ament_cmake_FOUND AND rclcpp_FOUND AND ul_bcp_msgs_FOUND AND ul_bcp_bridge_FO
         ${ul_bcp_bridge_LIBRARIES}
     )
     target_include_directories(gimbal_follow_test_ul PRIVATE
+        ${rclcpp_INCLUDE_DIRS}
+        ${ul_bcp_msgs_INCLUDE_DIRS}
+        ${ul_bcp_bridge_INCLUDE_DIRS}
+    )
+
+    # 单板锁定测试 UL 版：命令行 / ROS2 bridge / 录包接口与 standard_mpc_ul 对齐
+    add_sp_target(
+        lock_plate_test_ul
+        src/lock_plate_test.cpp
+    )
+    target_compile_definitions(
+        lock_plate_test_ul
+        PRIVATE SP_VISION_UL_ROS2=1
+    )
+    target_link_libraries(lock_plate_test_ul PRIVATE
+        ${rclcpp_LIBRARIES}
+        ${ul_bcp_msgs_TARGETS}
+        ${ul_bcp_bridge_LIBRARIES}
+    )
+    target_include_directories(lock_plate_test_ul PRIVATE
         ${rclcpp_INCLUDE_DIRS}
         ${ul_bcp_msgs_INCLUDE_DIRS}
         ${ul_bcp_bridge_INCLUDE_DIRS}

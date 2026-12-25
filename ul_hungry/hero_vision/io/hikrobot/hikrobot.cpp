@@ -1,6 +1,8 @@
 #include "hikrobot.hpp"
+#include "tools/pitch_diag.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <libusb-1.0/libusb.h>
 
 #include "tools/logger.hpp"
@@ -9,9 +11,18 @@ using namespace std::chrono_literals;
 
 namespace io
 {
-HikRobot::HikRobot(double exposure_ms, double gain, const std::string & vid_pid, double frame_rate)
-: exposure_us_(exposure_ms * 1e3), gain_(gain), frame_rate_(frame_rate), queue_(1), daemon_quit_(false), vid_(-1), pid_(-1)
+HikRobot::HikRobot(
+  double exposure_ms, double gain, const std::string & vid_pid, double frame_rate, double gamma)
+: exposure_us_(exposure_ms * 1e3), gain_(gain), frame_rate_(frame_rate), gamma_(gamma), queue_(1),
+  daemon_quit_(false), vid_(-1), pid_(-1)
 {
+  if (gamma_ <= 0.0) {
+    tools::logger()->warn("Invalid gamma: {}, fallback to 1.0", gamma_);
+    gamma_ = 1.0;
+  }
+  build_gamma_lut();
+  if (gamma_ != 1.0) tools::logger()->info("HikRobot gamma LUT enabled: gamma={:.2f}", gamma_);
+
   set_vid_pid(vid_pid);
   if (libusb_init(NULL)) tools::logger()->warn("Unable to init libusb!");
 
@@ -49,6 +60,9 @@ void HikRobot::read(
   CameraData data;
   queue_.pop(data);
 
+  if(pd::active) pd::row["camera_ticks"]=data.device_ticks;
+  if(pd::active) pd::row["sdk_host_raw"]=data.host_raw;
+  if(pd::active) pd::row["exposure_us"]=data.exp_us;
   img = data.img;
   timestamp = data.timestamp;
   if (frame_id != nullptr) *frame_id = data.frame_id;
@@ -180,7 +194,12 @@ void HikRobot::capture_start()
           tools::logger()->warn("Unknown pixel type: {:#x}", pixel_type);
       }
 
-      queue_.push({img, timestamp, static_cast<std::uint64_t>(raw.stFrameInfo.nFrameNum)});
+      const auto &fi=raw.stFrameInfo;
+      if(img.data==raw.pBufAddr) img=img.clone();
+      if (gamma_ != 1.0) apply_gamma(img);
+      queue_.push({img, timestamp, static_cast<std::uint64_t>(fi.nFrameNum),
+                   (std::uint64_t(fi.nDevTimeStampHigh)<<32)|fi.nDevTimeStampLow,
+                   fi.nHostTimeStamp,fi.fExposureTime});
 
       ret = MV_CC_FreeImageBuffer(handle_, &raw);
       if (ret != MV_OK) {
@@ -242,6 +261,22 @@ void HikRobot::set_enum_value(const std::string & name, unsigned int value)
     tools::logger()->warn("MV_CC_SetEnumValue(\"{}\", {}) failed: {:#x}", name, value, ret);
     return;
   }
+}
+
+void HikRobot::build_gamma_lut()
+{
+  for (int i = 0; i < 256; ++i) {
+    const double corrected = std::pow(i / 255.0, gamma_) * 255.0;
+    gamma_lut_[i] = static_cast<uchar>(std::clamp(corrected, 0.0, 255.0) + 0.5);
+  }
+}
+
+void HikRobot::apply_gamma(cv::Mat & img) const
+{
+  const cv::Mat lut(1, 256, CV_8U, const_cast<uchar *>(gamma_lut_.data()));
+  cv::Mat dst;
+  cv::LUT(img, lut, dst);
+  img = dst;
 }
 
 void HikRobot::set_vid_pid(const std::string & vid_pid)

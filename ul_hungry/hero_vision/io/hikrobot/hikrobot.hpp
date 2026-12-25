@@ -1,6 +1,7 @@
 #ifndef IO__HIKROBOT_HPP
 #define IO__HIKROBOT_HPP
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -17,7 +18,9 @@ namespace io
 class HikRobot : public CameraBase
 {
 public:
-  HikRobot(double exposure_ms, double gain, const std::string & vid_pid, double frame_rate);
+  HikRobot(
+    double exposure_ms, double gain, const std::string & vid_pid, double frame_rate,
+    double gamma = 1.0);
   ~HikRobot() override;
   void read(
     cv::Mat & img, std::chrono::steady_clock::time_point & timestamp,
@@ -28,12 +31,14 @@ private:
   {
     cv::Mat img;
     std::chrono::steady_clock::time_point timestamp;
-    std::uint64_t frame_id{0};
+    std::uint64_t frame_id{0}, device_ticks{0}; std::int64_t host_raw{0}; float exp_us{0};
   };
 
   double exposure_us_;
   double gain_;
   double frame_rate_;
+  double gamma_;
+  std::array<uchar, 256> gamma_lut_;
 
   std::thread daemon_thread_;
   std::atomic<bool> daemon_quit_;
@@ -51,6 +56,9 @@ private:
 
   void set_float_value(const std::string & name, double value);
   void set_enum_value(const std::string & name, unsigned int value);
+
+  void build_gamma_lut();
+  void apply_gamma(cv::Mat & img) const;
 
   void set_vid_pid(const std::string & vid_pid);
   void reset_usb() const;

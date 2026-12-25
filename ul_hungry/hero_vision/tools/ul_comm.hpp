@@ -92,6 +92,7 @@ struct CommandTxSample
 // 从 Bridge 收到的 0x23 云台反馈（ROS2 GimbalFeedback）。
 struct FeedbackRxSample
 {
+  std::int64_t ros_stamp_ns{0},ros_received_ns{0};
   std::int64_t mono_ns{0};
   std::uint64_t seq{0};
   double interval_ms{-1.0};

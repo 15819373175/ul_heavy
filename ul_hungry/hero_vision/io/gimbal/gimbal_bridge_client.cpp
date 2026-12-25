@@ -1,3 +1,4 @@
+#include "tools/pitch_diag.hpp"
 #include "io/gimbal/gimbal_bridge_client.hpp"
 
 #include <algorithm>
@@ -183,17 +184,26 @@ Eigen::Quaterniond GimbalBridgeClient::q(std::chrono::steady_clock::time_point t
       return Eigen::Quaterniond::Identity();
     }
     const auto [q_a, t_a] = orientation_queue_.pop();
+    if(pd::active) pd::row["rx_a_ns"]=pd::ns(t_a);
+    if(pd::active) pd::row["rx_b_ns"]=nullptr;
+    if(pd::active) pd::row["q_source"]="single";
     if (orientation_queue_.empty()) {
       return q_a;
     }
     const auto [q_b, t_b] = orientation_queue_.front();
+    if(pd::active) pd::row["rx_b_ns"]=pd::ns(t_b);
     if (t <= t_a) {
+      if(pd::active) pd::row["q_source"]="before";
       return q_a;
     }
     if (t <= t_b) {
-      const auto interval = tools::delta_time(t_a, t_b);
-      const auto elapsed = tools::delta_time(t_a, t);
-      const double ratio = interval > 1e-6 ? elapsed / interval : 0.0;
+      // This branch ensures t_a < t <= t_b. Use forward steady-clock durations.
+      const double interval = std::chrono::duration<double>(t_b - t_a).count();
+      const double elapsed = std::chrono::duration<double>(t - t_a).count();
+      const double ratio = std::clamp(elapsed / interval, 0.0, 1.0);
+      if(pd::active) pd::row["q_source"]="bracket";
+      if(pd::active) pd::row["ratio_used"]=ratio;
+      if(pd::active) pd::row["ratio_time"]=t_b>t_a ? double(pd::ns(t)-pd::ns(t_a))/(pd::ns(t_b)-pd::ns(t_a)) : 0.;
       return q_a.slerp(ratio, q_b).normalized();
     }
   }
@@ -256,8 +266,8 @@ void GimbalBridgeClient::send(
     message.yaw_acceleration = yaw_acc;
     message.pitch = pitch;
   }
-  command_pub_->publish(message);
 
+  command_pub_->publish(message);
   const auto tx_time = std::chrono::steady_clock::now();
   const auto tx_mono_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
     tx_time.time_since_epoch()).count();
@@ -345,6 +355,8 @@ void GimbalBridgeClient::on_feedback(const ul_bcp_msgs::msg::GimbalFeedback & me
     {
       std::lock_guard<std::mutex> lock(mutex_);
       sample.mono_ns = mono_ns;
+      sample.ros_stamp_ns=rclcpp::Time(message.stamp).nanoseconds();
+      sample.ros_received_ns=node_->now().nanoseconds();
       sample.seq = ++rx23_seq_;
       double interval_ms = -1.0;
       if (update_interval && has_rx23_sample_) {
@@ -440,6 +452,7 @@ void GimbalBridgeClient::on_feedback(const ul_bcp_msgs::msg::GimbalFeedback & me
   // 两者不能共用同一个符号。
   Eigen::AngleAxisd pitch_angle(-message.pitch, Eigen::Vector3d::UnitY());
   Eigen::AngleAxisd yaw_angle(message.yaw, Eigen::Vector3d::UnitZ());
+  pd::latest.store(pd::ns(receive_time));
   orientation_queue_.push({(yaw_angle * pitch_angle).normalized(), receive_time});
 
   {

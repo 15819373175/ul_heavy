@@ -1,3 +1,4 @@
+#include "tools/pitch_diag.hpp"
 #include "solver.hpp"
 
 #include <yaml-cpp/yaml.h>
@@ -58,7 +59,7 @@ void Solver::solve(Armor & armor) const
     (armor.type == ArmorType::big) ? BIG_ARMOR_POINTS : SMALL_ARMOR_POINTS;
 
   cv::Vec3d rvec, tvec;
-  cv::solvePnP(
+  const bool solved=cv::solvePnP(
     object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false,
     cv::SOLVEPNP_IPPE);
 
@@ -78,6 +79,29 @@ void Solver::solve(Armor & armor) const
 
   armor.ypd_in_world = tools::xyz2ypd(armor.xyz_in_world);
 
+  if(pd::active){
+  auto obs=pd::det(armor);
+  obs["ok"]=solved;
+  if(solved){
+    obs["rvec"]= {rvec[0],rvec[1],rvec[2]};
+    obs["camera_m"]=pd::vec(xyz_in_camera);
+    obs["gimbal_m"]=pd::vec(armor.xyz_in_gimbal);
+    obs["world_m"]=pd::vec(armor.xyz_in_world);
+    obs["raw_ypr"]=pd::vec(armor.ypr_in_world);
+    std::vector<cv::Point2f> pixels;
+    cv::projectPoints(object_points,rvec,tvec,camera_matrix_,distort_coeffs_,pixels);
+    double sq=0, peak=0;
+    for(size_t k=0;k<pixels.size();++k){
+      const auto diff=armor.points.at(k)-pixels[k];
+      const double err=cv::norm(diff);
+      obs["reprojected_px"].push_back({pixels[k].x,pixels[k].y});
+      obs["error_px"].push_back(err);
+      sq+=err*err; peak=std::max(peak,err);
+    }
+    obs["rms_px"]=std::sqrt(sq/pixels.size());obs["max_px"]=peak;
+  }
+  pd::row["pnp"].push_back(obs);
+  }
   // 平衡不做yaw优化，因为pitch假设不成立
   auto is_balance = (armor.type == ArmorType::big) &&
                     (armor.name == ArmorName::three || armor.name == ArmorName::four ||

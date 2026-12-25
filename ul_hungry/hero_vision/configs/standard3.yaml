@@ -8,7 +8,7 @@ yolo11_model_path: assets/yolo11.xml
 yolov8_model_path: assets/yolov8.xml
 yolov5_model_path: assets/yolov5.xml
 device: CPU
-min_confidence: 0.4
+min_confidence: 0.40
 score_threshold: 0.50
 use_traditional: true
 
@@ -43,14 +43,15 @@ spin_w_threshold: 0.8
 #####-----aimer参数-----#####
 # yaw_offset: 0 # degree -2.5
 # pitch_offset: 6.5 # degree 2
-yaw_offset: 0.5 # degree calibrated 3m further -5cm left
-pitch_offset: 3 # degree 13.4
+yaw_offset: -0.2 # degree calibrated 3m further -5cm left  0.5 -2.5 偏左 -4.2 右边 -3.0 偏右 1.0 0.8
+pitch_offset: 3.0 # degree 13.4 6.5 偏上 5 偏下 7特别高 3.2
 comming_angle: 55 # degree
 leaving_angle: 20 # degree
 decision_speed: 5 # rad/s
 high_speed_delay_time: 0.3 # s
 low_speed_delay_time: 0.10 # s planner use this value
 
+#-0.2 3.0
 #####-----shooter参数-----#####
 first_tolerance: 3 # 近距离射击容差，degree
 second_tolerance: 2 # 远距离射击容差，degree
@@ -58,11 +59,16 @@ judge_distance: 2 #距离判断阈值
 auto_fire: true # 是否由自瞄控制射击
 
 camera_name: "hikrobot"
-# 光圈已调大后，30 ms / gain 23.9 下画面平均灰度约 80，墙面约 156，
-# 99% 像素约 232，基本无过曝；30 ms 接近 30 fps 的 33 ms 曝光上限。
-# MV-CA020-10UC 实测 Gain 上限约 23.98 dB（24 会报参数超范围）。
-exposure_ms: 15.00
+# 调亮：曝光 30 ms + 增益 23.9 dB 已贴近硬件上限（30 fps 下曝光上限约 33 ms）。
+# 历史标定（室内开灯）：30 ms / gain 23.9 下画面平均灰度约 80，墙面约 156，99% 像素约 232。
+# MV-CA020-10UC 实测 Gain 上限约 23.98 dB（24 会报参数超范围，日志报
+# MV_CC_SetFloatValue("Gain", ...) failed: 0x80000102，需保持在 <=23.9）。
+# 实弹场地很暗（平均灰度仅 ~6），曝光/增益已无余量，改由驱动内 gamma LUT 提亮暗部：
+# 实测 gamma 0.8 后 mean 5.7->11.3、median 5->11、p99 13->23、高光 max 253 不变（不掉帧率）；
+# 传统检测 threshold 150 等效原始灰度约 118，该亮度区间像素占比 <0.01%，不会引入误检。
+exposure_ms: 30.00
 gain: 23.9
+gamma: 0.8
 vid_pid: "2bdf:0001"
 
 #  1  0  0

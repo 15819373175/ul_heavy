@@ -41,4 +41,19 @@ std::list<Armor> YOLO::postprocess(
   return yolo_->postprocess(scale, output, bgr_img, frame_count);
 }
 
+void YOLO::set_roi(const cv::Rect & roi, bool enabled)
+{
+  yolo_->set_roi(roi, enabled);
+}
+
+cv::Rect YOLO::roi() const
+{
+  return yolo_->roi();
+}
+
+bool YOLO::use_roi() const
+{
+  return yolo_->use_roi();
+}
+
 }  // namespace auto_aim

@@ -23,7 +23,7 @@
    视觉的 `mode=2` 只是「请求」，不是强制击发命令。
 
 弹速**先使用固定值**：`configs/ul_bridge_client_live.yaml` 里原来就有的
-`fixed_bullet_speed_mps: 25.0` + `fixed_bullet_speed_trusted: true`，不阻塞首次实弹；
+`fixed_bullet_speed_mps: 22.4` + `fixed_bullet_speed_trusted: true`，不阻塞首次实弹；
 以后有实测弹速直接替换该值即可（见 §4.1）。
 
 ### 0.1 已经打通的链路（本次工作）
@@ -88,7 +88,7 @@
 |---|---|---|
 | `0x23` 角度反馈 | `GIM_USE_IMU_FEEDBACK=0`：yaw/pitch 来自电机编码器（相对底盘） | 底盘旋转时上位机世界系估计会失真；**实弹初测保持底盘静止** |
 | `0x23` 模式上报 | `TRANS_GIMBAL_MODE_REPORT=1U` 写死，`gimbal_mode` 恒报 1（AUTO_AIM） | 不能用这个字段判断真实模式；规划线程默认放行 |
-| `0x24` 弹速 | `bullet_speed_mmps` 恒为 0（暂无测速源） | 视觉使用 `fixed_bullet_speed_mps: 25.0`（§4.1） |
+| `0x24` 弹速 | `bullet_speed_mmps` 恒为 0（暂无测速源） | 视觉使用 `fixed_bullet_speed_mps: 22.4`（§4.1） |
 | 裁判系统 | `ENABLE_REFEREE=1`：裁判系统未在线时 H723 `can_fire` 被拒绝（reject 6） | 未接裁判系统时 `can_fire=0`，视觉只会保持 `mode=1`（继续跟踪、不请求开火）；要验证 `mode=2`/击发必须先让 `can_fire=1` |
 | 摩擦轮 | `ENABLE_FRICTION_BY_SW1=1`：sw1 上拨按 `FRIC_BENCH_OUT_RPM=300 rpm` 启转，`FRIC_SPINUP_MS=8000` 后才 ready | 要实弹击发时武装后等 ≥8 s 再判断 `can_fire`；`can_fire=0` 时视觉保持 `mode=1` |
 | 手动 / 对接层优先 | ch4 拨动或 sw2 进入对接层 → 手动优先、自动拒绝（reject 3），`can_fire=0` | 测试前确认 ch4 回中、sw2 中档、不在对接层 |
@@ -135,7 +135,7 @@
 |---|---|---|---|
 | 视觉允许请求 | `launcher_installed` | `configs/ul_bridge_client.yaml`（与 live 等价） | **true**（台架干跑临时改 false） |
 | 视觉是否等待 H723 许可 | `require_can_fire` | 同上 | **true**（代码默认 true；`false` 仅隔离台架） |
-| 弹速可信 | `require_bullet_speed_trusted` + `fixed_bullet_speed_mps` + `fixed_bullet_speed_trusted` | 同上 | **true / 25.0（先用固定值） / true**（有实测后替换；接入 0x24 测速源后改 false） |
+| 弹速可信 | `require_bullet_speed_trusted` + `fixed_bullet_speed_mps` + `fixed_bullet_speed_trusted` | 同上 | **true / 22.4（先用固定值） / true**（有实测后替换；接入 0x24 测速源后改 false） |
 | 到位容差 | `fire_yaw_error_deg` / `fire_pitch_error_deg` | 同上 | 先沿用 3.0 / 3.0，按 §4.2 复核 |
 | Bridge 转发模式 | `bridge_fire_gate_enforced` | Bridge launch 参数 | **false（默认透明转发）** |
 | 旧版上位机总闸 | `auto_fire_enabled` | Bridge launch 参数 | 仅 `bridge_fire_gate_enforced:=true` 时生效；默认仍 false |
@@ -150,7 +150,7 @@
 
 | 文件 | 改动 |
 |---|---|
-| `hero_vision/configs/ul_bridge_client.yaml` / `ul_bridge_client_live.yaml` | 实弹配置：`launcher_installed: true`、`require_can_fire: true`、弹速先用固定值 25.0、容差先 3°/3° |
+| `hero_vision/configs/ul_bridge_client.yaml` / `ul_bridge_client_live.yaml` | 实弹配置：`launcher_installed: true`、`require_can_fire: true`、弹速先用固定值 22.4、容差先 3°/3° |
 | `hero_vision/io/gimbal/gimbal_bridge_client.{hpp,cpp}` | `require_can_fire`（默认 true）；`can_fire=0`/不可信/过期时保持目标角并降级 mode=1 |
 | `hero_vision/configs/standard3.yaml` | 更新相机外参 `R_camera2gimbal` / `t_camera2gimbal`（见 §3.1） |
 | `hero_vision/src/standard_mpc.cpp` + `tools/ul_run_logger.{hpp,cpp}` | 每次运行独立目录：收发/事件/telemetry 原始日志、manifest、配置与布局副本 |
@@ -217,28 +217,28 @@ t_camera2gimbal: [0.02344, -0.06523, 0.08027]
 | `require_can_fire` | `true` | 必须 true；`can_fire=0`/不可信/过期时保持目标角并降级 mode=1 |
 | `target_stale_ms` | 100 | 真实装甲板观测最大年龄；不要放大来“骗开火” |
 | `require_bullet_speed_trusted` | `true` | 保持 true |
-| `fixed_bullet_speed_mps` | **25.0（先用固定值）** | 有实测后替换（§4.1）；换弹/换摩擦轮转速需复核 |
+| `fixed_bullet_speed_mps` | **22.4（先用固定值）** | 有实测后替换（§4.1）；换弹/换摩擦轮转速需复核 |
 | `fixed_bullet_speed_trusted` | **true** | 先用固定值；接入 0x24 测速源后改 false |
 | `fire_yaw_error_deg` | **3.0** | 先沿用，按 §4.2 用实测残差复核 |
 | `fire_pitch_error_deg` | **3.0** | 同上 |
 | `feedback_timeout_ms` | 150 | 与 Bridge `gimbal_feedback_timeout_ms` 一致，不建议改大 |
 | `shoot_status_timeout_ms` | 200 | 与 Bridge `shoot_status_timeout_ms` 一致，不建议改大 |
 | `bullet_speed_measurement_timeout_ms` | 200 | 实测弹速过期时间；当前无测速源，改为固定值后不依赖它 |
-| `default_bullet_speed_mps` | 25.0 | 仅规划回退，**永不授予开火**；与 fixed 值保持一致避免规划/火控用不同弹速 |
+| `default_bullet_speed_mps` | 22.4 | 仅规划回退，**永不授予开火**；与 fixed 值保持一致避免规划/火控用不同弹速 |
 | `max_abs_pitch_deg` / yaw vel / acc / jump / continuity | 60 / 720 / 20000 / 5 / 0.2 | 与 Bridge 同名参数一致，调大前先确认机械限位 |
 
 ---
 
 ## 4. 标定顺序：弹速 → 到位容差 → 检测/相机
 
-### 4.1 固定弹速（先用 25.0，不阻塞首次实弹）
+### 4.1 固定弹速（先用 22.4，不阻塞首次实弹）
 
 当前 H723 `0x24` 的 `bullet_speed_mmps` 恒为 0，视觉使用配置里的固定弹速：
 
 ```yaml
-fixed_bullet_speed_mps: 25.0
+fixed_bullet_speed_mps: 22.4
 fixed_bullet_speed_trusted: true
-default_bullet_speed_mps: 25.0
+default_bullet_speed_mps: 22.4
 ```
 
 `resolve_bullet_speed()` 的优先级：**实测（0x24 且新鲜）> 固定且 trusted > fallback（规划专用、不可信）**。
@@ -659,7 +659,7 @@ python3 scripts/ul_replay.py runs/<YYYYMMDD_HHMMSS_mmm> --udp --speed 1.0
 - **Bridge 回退**：保持默认透明转发也可通过遥控器撤武装使 0x24 `can_fire=0`，视觉自动降级为 `mode=1`；
   如需恢复旧版本地门控，传 `bridge_fire_gate_enforced:=true` 且不传 `auto_fire_enabled`（默认 false），
   此时即使视觉请求也会被降级为 `mode=1`。
-- **配置回退**：`ul_bridge_client.yaml` / `ul_bridge_client_live.yaml` 已配好固定弹速 25.0 m/s、容差 3°/3°、
+- **配置回退**：`ul_bridge_client.yaml` / `ul_bridge_client_live.yaml` 已配好固定弹速 22.4 m/s、容差 3°/3°、
   `require_can_fire: true`；保留 `require_can_fire: true` 才能保持“等 H7 许可才发 mode=2”。
   修改任何参数前先备份，改动后按 §4 复核。
 - **H7 固件**：本次未修改，无需回退；`0x24` 的 `can_fire` 仍由固件独立判定。

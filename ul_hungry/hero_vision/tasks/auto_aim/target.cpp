@@ -1,3 +1,4 @@
+#include "tools/pitch_diag.hpp"
 #include "target.hpp"
 
 #include <cmath>
@@ -239,7 +240,24 @@ void Target::update_ypda(const Armor & armor, int id)
   Eigen::VectorXd z(4);
   z << ypd[0], ypd[1], ypd[2], ypr[0];  //获得观测量
 
+  pd::J u;
+  if(pd::active){
+  u["plate_index"]=id; u["pnp_index"]=int(pd::row["pnp"].size())-1;
+  u["prior_x"]=pd::vec(ekf_.x);u["prior_var"]=pd::vec(ekf_.P.diagonal());
+  const Eigen::VectorXd pred=h(ekf_.x),nu=z_subtract(z,pred);
+  const Eigen::MatrixXd S=H*ekf_.P*H.transpose()+R;
+  u["measurement"]=pd::vec(z); u["predicted_measurement"]=pd::vec(pred);
+  u["innovation"]=pd::vec(nu); u["R_diag"]=pd::vec(R_dig);
+  for(int i=0;i<4;++i)u["S"].push_back(pd::vec(S.row(i)));
+  u["nis_prior"]=nu.dot(S.ldlt().solve(nu));
+  }
   ekf_.update(z, H, R, h, z_subtract);
+  if(pd::active){
+  u["post_x"]=pd::vec(ekf_.x); u["post_var"]=pd::vec(ekf_.P.diagonal());
+  u["post_residual"]=pd::vec(z_subtract(z,h(ekf_.x)));
+  u["nis_existing_post"]=ekf_.data.at("nis");
+  pd::row["updates"].push_back(u);
+  }
 }
 
 Eigen::VectorXd Target::ekf_x() const { return ekf_.x; }

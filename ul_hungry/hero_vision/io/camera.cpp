@@ -24,7 +24,8 @@ Camera::Camera(const std::string & config_path)
     auto gain = tools::read<double>(yaml, "gain");
     auto vid_pid = tools::read<std::string>(yaml, "vid_pid");
     auto frame_rate = tools::read<double>(yaml, "frame_rate");
-    camera_ = std::make_unique<HikRobot>(exposure_ms, gain, vid_pid, frame_rate);
+    auto gamma = yaml["gamma"] ? yaml["gamma"].as<double>() : 1.0;
+    camera_ = std::make_unique<HikRobot>(exposure_ms, gain, vid_pid, frame_rate, gamma);
   }
 
   else {

@@ -25,6 +25,10 @@ public:
   std::list<Armor> postprocess(
     double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count) override;
 
+  void set_roi(const cv::Rect & roi, bool enabled = true) override;
+  cv::Rect roi() const override;
+  bool use_roi() const override;
+
 private:
   Classifier classifier_;
   Detector detector_;

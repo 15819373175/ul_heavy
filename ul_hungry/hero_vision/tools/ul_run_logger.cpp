@@ -149,6 +149,7 @@ void RunLogger::write_manifest(const RunOptions & options, const std::vector<std
     "logs/0x22_tx.jsonl", "logs/0x23_rx.jsonl", "logs/0x24_rx.jsonl",
     "logs/events.jsonl", "logs/telemetry.jsonl", "logs/system.log",
     "plotjuggler_layout.xml", "configs"});
+  if (options.invocation.find("standard_mpc_ul")!=std::string::npos) manifest["files"].push_back("logs/vision_diag.jsonl");
   if (options.record_video) {
     manifest["files"].push_back("video.avi");
     manifest["files"].push_back("video.txt");
@@ -254,6 +255,8 @@ void RunLogger::log_feedback_rx(const ul::FeedbackRxSample & sample)
 {
   std::lock_guard<std::mutex> lock(mutex_);
   auto value = base_event_locked("0x23_rx", sample.mono_ns);
+  value["ros_stamp_ns"]=sample.ros_stamp_ns;
+  value["ros_received_ns"]=sample.ros_received_ns;
   value["seq"] = sample.seq;
   value["interval_ms"] = sample.interval_ms;
   value["accepted"] = sample.accepted;

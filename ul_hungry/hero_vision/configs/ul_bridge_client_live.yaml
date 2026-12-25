@@ -13,14 +13,14 @@
 # 它们用于判断“目标是否有效/自瞄是否已到位”。
 #
 # 与 ul_bridge_client.yaml 的区别：
-#   - 两者当前都使用实弹开火参数（launcher_installed: true、固定弹速 25.0 m/s）；
+#   - 两者当前都使用实弹开火参数（launcher_installed: true、固定弹速 22.4 m/s）；
 #   - 台架空车 / 禁止开火时必须显式把 launcher_installed 改为 false。
 #
 # Bridge 侧默认透明转发 0x22 vision_mode（含 mode=2），bridge_fire_gate_enforced=false；
 # 最终是否击发、摩擦轮/热量/裁判/武装等由 H723 电控根据 0x24 can_fire 决定。
 # 如需恢复旧版 Bridge 本地 FireGate 复核，再传 bridge_fire_gate_enforced:=true。
 #
-# ★ 弹速先使用固定值 25.0 m/s（见下文）；到位容差先沿用 3.0°，上弹前按手册复核。
+# ★ 弹速先使用固定值 22.4 m/s（见下文）；到位容差先沿用 3.0°，上弹前按手册复核。
 # ★ 回退到安全状态：将 launcher_installed 改为 false 后重启视觉；
 #   同时用遥控器 revoke 武装，让 H723 的 0x24 can_fire 立即变为 false。
 # =============================================================================
@@ -41,7 +41,7 @@ continuity_check_max_gap_s: 0.2
 feedback_recovery_samples: 2
 
 # 仅用于规划回退：不授予开火许可。
-default_bullet_speed_mps: 25.0
+default_bullet_speed_mps: 22.4
 
 # ─────────────────────────────────────────────────────────────────────────────
 # UL 普通自瞄火控（视觉侧）— 实弹
@@ -61,12 +61,12 @@ target_stale_ms: 100
 # 只允许“可信弹速”开火：实测（0x24 bullet_speed_mmps>0）或下面显式验收的固定值。
 require_bullet_speed_trusted: true
 
-# 当前先用固定弹速（原配置已有的 25.0 m/s），不阻塞首次实弹验证。
+# 当前先用固定弹速 22.4 m/s，不阻塞首次实弹验证。
 # H723 的 0x24 bullet_speed_mmps 目前恒发 0（无测速源），所以这里就是开火时的弹速来源；
 # fixed_bullet_speed_trusted=true 表示“先按该固定值验收”。
-# 后续若用测速仪/裁判系统/高速相机得到实测值，替换 25.0 即可；
+# 后续若用测速仪/裁判系统/高速相机得到实测值，替换 22.4 即可；
 # 接入 0x24 测速源后应把 fixed_bullet_speed_trusted 改回 false。
-fixed_bullet_speed_mps: 25.0
+fixed_bullet_speed_mps: 22.4
 fixed_bullet_speed_trusted: true
 
 # 实车到位容差（度）：先用历史值 3.0，后续按《UL实弹自瞄调参与启动手册》§4.2 复核。

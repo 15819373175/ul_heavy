@@ -26,7 +26,9 @@
 #include "tasks/auto_aim/planner/ul_fire_control.hpp"
 #include "tasks/auto_aim/planner/ul_output_safety.hpp"
 #include "tasks/auto_aim/planner/ul_target_packet.hpp"
+#include "tasks/auto_aim/planner/ul_loss_hold.hpp"
 #include "tools/ul_run_logger.hpp"
+#include "tools/vision_sink.hpp"
 #else
 #include "io/gimbal/gimbal.hpp"
 #endif
@@ -52,7 +54,11 @@ const std::string keys =
   "{help h usage ? | | 输出命令行参数说明}"
   "{@config-path   | | yaml配置文件路径 }"
   "{ul-config      |configs/ul_bridge_client.yaml| UL ROS2通信配置文件路径 }"
-  "{record r       |false| 录制带框视频（true/false）；收发日志与 PlotJuggler 数据始终保存 }"
+#ifdef SP_VISION_UL_ROS2
+  "{record r       |true| Record unannotated video }"
+#else
+  "{record r       |false| Record video }"
+#endif
   "{runs-dir       |runs| 每次运行独立目录的根目录 }";
 
 using namespace std::chrono_literals;
@@ -134,6 +140,77 @@ int choose_target_armor_index(
   return best_index;
 }
 
+// SHOW=1 时在调试窗口上用鼠标拖拽框选 ROI。
+// 回调只在主线程的 cv::waitKey()/imshow 事件循环中触发，与检测同线程。
+struct RoiSelectionUi
+{
+  bool dragging{false};
+  bool has_selection{false};
+  cv::Point start{0, 0};
+  cv::Rect selection{};
+  bool apply_pending{false};
+  bool disable_pending{false};
+  cv::Rect pending_roi{};
+  cv::Size image_size{};
+  double display_scale{1.0};
+
+  cv::Point to_image(const cv::Point & p) const
+  {
+    if (image_size.width <= 0 || image_size.height <= 0) return p;
+    const double inv = display_scale > 1e-6 ? 1.0 / display_scale : 1.0;
+    const int x = std::clamp(static_cast<int>(std::lround(p.x * inv)), 0, image_size.width - 1);
+    const int y = std::clamp(static_cast<int>(std::lround(p.y * inv)), 0, image_size.height - 1);
+    return {x, y};
+  }
+
+  void update_selection(const cv::Point & current)
+  {
+    const int x0 = std::min(start.x, current.x);
+    const int y0 = std::min(start.y, current.y);
+    const int x1 = std::max(start.x, current.x);
+    const int y1 = std::max(start.y, current.y);
+    selection = cv::Rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    if (image_size.width > 0 && image_size.height > 0) {
+      selection &= cv::Rect(0, 0, image_size.width, image_size.height);
+    }
+  }
+};
+
+void on_roi_mouse(int event, int x, int y, int /*flags*/, void * userdata)
+{
+  auto * ui = static_cast<RoiSelectionUi *>(userdata);
+  if (!ui) return;
+  const cv::Point current = ui->to_image({x, y});
+  switch (event) {
+    case cv::EVENT_LBUTTONDOWN:
+      ui->dragging = true;
+      ui->has_selection = true;
+      ui->start = current;
+      ui->selection = cv::Rect(current.x, current.y, 1, 1);
+      break;
+    case cv::EVENT_MOUSEMOVE:
+      if (ui->dragging) ui->update_selection(current);
+      break;
+    case cv::EVENT_LBUTTONUP:
+      if (!ui->dragging) break;
+      ui->dragging = false;
+      ui->update_selection(current);
+      if (ui->selection.width >= 20 && ui->selection.height >= 20) {
+        ui->pending_roi = ui->selection;
+        ui->apply_pending = true;
+      }
+      ui->has_selection = false;
+      break;
+    case cv::EVENT_RBUTTONDOWN:
+      ui->dragging = false;
+      ui->has_selection = false;
+      ui->disable_pending = true;
+      break;
+    default:
+      break;
+  }
+}
+
 }  // namespace
 
 int main(int argc, char * argv[])
@@ -166,7 +243,9 @@ int main(int argc, char * argv[])
   run_options.invocation = invocation.str();
   run_options.record_video = record_video;
   tools::RunLogger run_log(run_options);
-  tools::Recorder recorder(30.0, run_log.run_dir().string(), record_video, "video");
+  pd::VisionSink vision_sink(run_log.run_dir(),record_video);
+  long long diag_seq=0;
+  pd::active=true;
 
   io::GimbalBridgeClient gimbal(ul_config_path);
   gimbal.set_comm_callbacks({
@@ -262,6 +341,8 @@ int main(int argc, char * argv[])
     // 限值直接读取 configs/ul_bridge_client.yaml，不新增第二套独立限值。
     const auto ul_limits = auto_aim::ul::SafetyLimits::from_yaml(ul_config_path);
     auto_aim::ul::SafetyState ul_state;
+    auto_aim::ul::LossHold loss_hold;
+    using HoldOutput = auto_aim::ul::LossHold::Output;
     tools::logger()->info(
       "[UL-Safety] |yaw_vel|<={:.3f} rad/s, |yaw_acc|<={:.1f} rad/s^2, "
       "|pitch|<={:.3f} rad, jump_margin={:.3f} rad, continuity_gap={:.3f} s",
@@ -308,6 +389,17 @@ int main(int argc, char * argv[])
 #endif
 
 #ifdef SP_VISION_UL_ROS2
+        // Keep the EKF running for diagnostics. Only fresh measurements may drive motion.
+        const auto predicted_pitch = plan.pitch;
+        const auto predicted_yaw = plan.yaw;
+        const auto feedback = gimbal.state();
+        const auto hold_now = std::chrono::steady_clock::now();
+        const auto output = loss_hold.apply(
+          plan, hold_now, packet.frame_time, packet.last_observation_time,
+          packet.has_observation, target.has_value(),
+          gimbal.is_gimbal_alive() && gimbal.mode() == io::GimbalMode::AUTO_AIM,
+          feedback.yaw, feedback.pitch, fire_config.target_stale_s);
+        const bool holding = output == HoldOutput::Hold;
         auto_aim::ul::SafetyOutput safety_output;
         auto_aim::ul::FireControlDecision fire_output;
         fire_output.reason = auto_aim::ul::FireRejectReason::kNone;
@@ -316,6 +408,7 @@ int main(int argc, char * argv[])
         // 下位机离线时强制停止控制
         if (!gimbal.is_gimbal_alive()) {
 #ifdef SP_VISION_UL_ROS2
+          loss_hold.reset();
           gimbal.send(false, false, 0, 0, 0, 0, false, packet.frame_id);
 #else
           gimbal.send(false, false, 0, 0, 0, 0);
@@ -332,7 +425,12 @@ int main(int argc, char * argv[])
           safety_output = auto_aim::ul::evaluate(safety_input, ul_limits, ul_state);
           const auto & decision = safety_output;
 
-          if (decision.allow_control) {
+          if (decision.allow_control && holding) {
+            // Position hold is always non-firing, including the first missed frame.
+            fire_output.reason = auto_aim::ul::FireRejectReason::kTargetStale;
+            gimbal.send(true, false, static_cast<float>(decision.yaw), 0, 0,
+                        static_cast<float>(decision.pitch), false, packet.frame_id);
+          } else if (decision.allow_control && output == HoldOutput::Live) {
             // ── 视觉侧火控判定（与 ul_offline_link_test 共用同一实现）──
             // 1) MPC 与输出安全检查完成后，按当前 steady_clock 重新计算真实观测年龄
             const auto obs_now = std::chrono::steady_clock::now();
@@ -452,6 +550,13 @@ int main(int argc, char * argv[])
           plot_now.time_since_epoch()).count();
 #ifdef SP_VISION_UL_ROS2
         data["camera_frame_id"] = packet.frame_id;
+        data["loss_hold"] = holding;
+        data["loss_hold_allowed"] = holding && safety_output.allow_control;
+        data["motion_idle"] = output == HoldOutput::Idle;
+        data["pre_hold_pitch"] = predicted_pitch;
+        data["pre_hold_yaw"] = predicted_yaw;
+        data["observed_this_frame"] = packet.has_observation &&
+          packet.last_observation_time == packet.frame_time;
 #endif
         data["mode"] = static_cast<int>(mode.load());
         data["gimbal_mode"] = static_cast<int>(gimbal.mode());
@@ -554,8 +659,12 @@ int main(int argc, char * argv[])
 #endif
 
         std::this_thread::sleep_for(10ms);
-      } else
+      } else {
+#ifdef SP_VISION_UL_ROS2
+        loss_hold.reset();
+#endif
         std::this_thread::sleep_for(200ms);
+      }
     }
 
 #ifdef SP_VISION_UL_ROS2
@@ -589,6 +698,12 @@ int main(int argc, char * argv[])
     const char * show = std::getenv("SHOW");
     return show != nullptr && std::string(show) == "1";
   }();
+  RoiSelectionUi roi_ui;
+  if (show_debug) {
+    cv::namedWindow("standard_mpc", cv::WINDOW_AUTOSIZE);
+    cv::setMouseCallback("standard_mpc", on_roi_mouse, &roi_ui);
+    tools::logger()->info("[ROI] SHOW=1：鼠标左键拖拽框选 ROI，右键恢复全图检测");
+  }
   auto last_debug_time = std::chrono::steady_clock::now();
   double debug_fps = 0.0;
 
@@ -633,19 +748,63 @@ int main(int argc, char * argv[])
     }
 
     std::uint64_t frame_id = 0;
-    camera.read(img, t, &frame_id);
 #ifdef SP_VISION_UL_ROS2
+    auto& diag=pd::row;
+    diag={{"seq",diag_seq++},{"detections",pd::J::array()},{"pnp",pd::J::array()},
+          {"updates",pd::J::array()},{"diverged",false},{"q_source","identity"}};
+#endif
+    camera.read(img, t, &frame_id);
+    if (show_debug) {
+      if (roi_ui.apply_pending) {
+        const cv::Rect clipped = roi_ui.pending_roi & cv::Rect(0, 0, img.cols, img.rows);
+        if (clipped.width >= 20 && clipped.height >= 20) {
+          yolo.set_roi(clipped, true);
+          tools::logger()->info(
+            "[ROI] 更新为 x={} y={} width={} height={} (可同步写入 yaml 的 roi 字段)",
+            clipped.x, clipped.y, clipped.width, clipped.height);
+        }
+        roi_ui.apply_pending = false;
+      }
+      if (roi_ui.disable_pending) {
+        yolo.set_roi({}, false);
+        tools::logger()->info("[ROI] 已关闭，恢复全图检测");
+        roi_ui.disable_pending = false;
+      }
+    }
+#ifdef SP_VISION_UL_ROS2
+    diag["read_ns"]=pd::ns();
+    diag["camera_frame_id"]=frame_id;diag["t_mono_ns"]=pd::ns(t);
     gimbal.set_current_frame_id(frame_id);
 #endif
     auto q = gimbal.q(t);
+#ifdef SP_VISION_UL_ROS2
+    diag["q_done_ns"]=pd::ns();
+    diag["q_wxyz"]={q.w(),q.x(),q.y(),q.z()};
+    diag["online"]=alive;diag["mode"]=int(mode.load());
+    auto latest_rx=pd::latest.load();
+    if(latest_rx){diag["latest_rx_ns"]=latest_rx;diag["image_minus_rx_ms"]=(pd::ns(t)-latest_rx)*1e-6;}
+    cv::Mat unmarked;
+#endif
     // UL 版本不使用打符云台状态（打符分支已编译移除）；原英雄 / UC 仍在使用。
     [[maybe_unused]] auto gs = gimbal.state();
     solver.set_R_gimbal2world(q);
 
     /// 自瞄
     if (mode.load() == io::GimbalMode::AUTO_AIM) {
-      auto armors = yolo.detect(img);
-      auto targets = tracker.track(armors, t);
+      // 框选 ROI 期间暂停检测并向 Planner 送入空目标，避免误控制/误击发。
+      const bool roi_dragging = show_debug && roi_ui.dragging;
+      auto armors = roi_dragging ? std::list<auto_aim::Armor>{} : yolo.detect(img);
+#ifdef SP_VISION_UL_ROS2
+      diag["detect_done_ns"]=pd::ns();
+      for(const auto& a:armors)diag["detections"].push_back(pd::det(a));
+#endif
+      auto targets = roi_dragging ? std::list<auto_aim::Target>{} : tracker.track(armors, t);
+#ifdef SP_VISION_UL_ROS2
+      diag["track_done_ns"]=pd::ns();
+      diag["state"]=tracker.state();
+      if(!targets.empty())diag["track_x"]=pd::vec(targets.front().ekf_x());
+      if(record_video)unmarked=img.clone();
+#endif
 
       hud.armor_count.store(static_cast<int>(armors.size()));
 
@@ -707,8 +866,9 @@ int main(int argc, char * argv[])
       // 目标与观测状态分两次传递会出现“第 N 帧目标 + 第 N+1 帧观测”。
       auto_aim::ul::TargetPacket packet;
       if (!targets.empty()) packet.target = targets.front();
-      packet.has_observation = tracker.has_observation();
-      packet.last_observation_time = tracker.last_observation_time();
+      packet.has_observation = !roi_dragging && tracker.has_observation();
+      packet.last_observation_time = roi_dragging ? decltype(tracker.last_observation_time()){}
+                                                  : tracker.last_observation_time();
       packet.frame_time = t;
       packet.frame_id = frame_id;
       target_queue.push(packet);
@@ -760,6 +920,11 @@ int main(int argc, char * argv[])
     else
       gimbal.send(false, false, 0, 0, 0, 0);
 
+#ifdef SP_VISION_UL_ROS2
+    if(record_video&&unmarked.empty())unmarked=img.clone();
+    diag["enqueue_ns"]=pd::ns();
+    vision_sink.push(std::move(diag),std::move(unmarked));
+#endif
     if (show_debug) {
       const auto debug_now = std::chrono::steady_clock::now();
       const double debug_dt = tools::delta_time(debug_now, last_debug_time);
@@ -846,15 +1011,44 @@ int main(int argc, char * argv[])
         img, cv::Point(img.cols / 2, img.rows / 2), cv::Scalar(255, 255, 0), cv::MARKER_CROSS,
         24, 2);
 
+      // ROI 边界与框选预览
+      const auto current_roi = yolo.roi();
+      if (yolo.use_roi() && current_roi.width > 0 && current_roi.height > 0) {
+        cv::rectangle(img, current_roi, cv::Scalar(0, 255, 255), 2);
+        tools::draw_text(
+          img, fmt::format("ROI {}x{}", current_roi.x, current_roi.y),
+          current_roi.tl() + cv::Point(3, 18), cv::Scalar(0, 255, 255), 0.55, 1);
+      }
+      if (roi_ui.has_selection && roi_ui.selection.width > 0 && roi_ui.selection.height > 0) {
+        cv::rectangle(img, roi_ui.selection, cv::Scalar(255, 255, 0), 2);
+        tools::draw_text(
+          img, fmt::format("{}x{}", roi_ui.selection.width, roi_ui.selection.height),
+          roi_ui.selection.tl() + cv::Point(3, 18), cv::Scalar(255, 255, 0), 0.55, 1);
+      }
+      tools::draw_text(
+        img,
+        fmt::format(
+          "ROI:{}  x={} y={} w={} h={} | mouse drag=select  right-click=full image",
+          yolo.use_roi() ? "ON" : "OFF", current_roi.x, current_roi.y, current_roi.width,
+          current_roi.height),
+        {10, img.rows - 14}, cv::Scalar(200, 200, 200), 0.5, 1);
+
+#ifndef SP_VISION_UL_ROS2
       recorder.record(img, q, t);
+#endif
 
       cv::Mat display = img;
       if (display.cols > 1400) cv::resize(display, display, {}, 0.5, 0.5);
+      roi_ui.image_size = img.size();
+      roi_ui.display_scale =
+        img.cols > 0 ? static_cast<double>(display.cols) / static_cast<double>(img.cols) : 1.0;
       cv::imshow("standard_mpc", display);
       const int key = cv::waitKey(1);
       if (key == 'q' || key == 27) break;
     } else {
+#ifndef SP_VISION_UL_ROS2
       recorder.record(img, q, t);
+#endif
     }
   }
 

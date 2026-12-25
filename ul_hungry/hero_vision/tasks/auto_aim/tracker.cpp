@@ -1,3 +1,4 @@
+#include "tools/pitch_diag.hpp"
 #include "tracker.hpp"
 #include <algorithm>
 #include <cmath>
@@ -49,12 +50,11 @@ std::list<Target> Tracker::track(
     tools::logger()->warn("[Tracker] Large dt: {:.3f}s", dt);
     state_ = "lost";
   }
-  // 过滤掉非我方装甲板；熄灭/无灯条装甲板（extinguish）始终允许进入跟踪
-  if (use_enemy_color) {
-    armors.remove_if([&](const auto_aim::Armor & a) {
-      return a.color != enemy_color_ && a.color != Color::extinguish;
-    });
-  }
+  // Retain raw detections in the diagnostic log only. No unlit observations,
+  // even when the caller disables team-color filtering.
+  armors.remove_if([&](const Armor & a) {
+    return a.color == Color::extinguish || (use_enemy_color && a.color != enemy_color_);
+  });
 
   // 过滤前哨站顶部装甲板
   // armors.remove_if([this](const auto_aim::Armor & a) {
@@ -88,6 +88,7 @@ std::list<Target> Tracker::track(
 
   // 发散检测
   if (state_ != "lost" && target_.diverged()) {
+    if(pd::active) pd::row["diverged"]=true;
     tools::logger()->debug("[Tracker] Target diverged!");
     state_ = "lost";
     return {};
@@ -122,6 +123,9 @@ std::tuple<omniperception::DetectionResult, std::list<Target>> Tracker::track(
   if (!detection_queue.empty()) {
     temp_target = detection_queue.front();
   }
+  const auto unlit = [](const Armor & a) { return a.color == Color::extinguish; };
+  armors.remove_if(unlit);
+  temp_target.armors.remove_if(unlit);
 
   auto dt = tools::delta_time(t, last_timestamp_);
   last_timestamp_ = t;
@@ -332,6 +336,7 @@ bool Tracker::set_target(std::list<Armor> & armors, std::chrono::steady_clock::t
   }
 
   // 新目标由本帧真实装甲板观测初始化 -> 刷新真实观测时间
+  if(pd::active) pd::row["init_x"]=pd::vec(target_.ekf_x());
   mark_observation(t);
   return true;
 }
@@ -339,6 +344,7 @@ bool Tracker::set_target(std::list<Armor> & armors, std::chrono::steady_clock::t
 bool Tracker::update_target(std::list<Armor> & armors, std::chrono::steady_clock::time_point t)
 {
   target_.predict(t);
+  if(pd::active) pd::row["predict_x"]=pd::vec(target_.ekf_x());
 
   int found_count = 0;
   double min_x = 1e10;  // 画面最左侧

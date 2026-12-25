@@ -14,6 +14,10 @@ public:
 
   virtual std::list<Armor> postprocess(
     double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count) = 0;
+
+  virtual void set_roi(const cv::Rect & roi, bool enabled = true) = 0;
+  virtual cv::Rect roi() const = 0;
+  virtual bool use_roi() const = 0;
 };
 
 class YOLO
@@ -25,6 +29,10 @@ public:
 
   std::list<Armor> postprocess(
     double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count);
+
+  void set_roi(const cv::Rect & roi, bool enabled = true);
+  cv::Rect roi() const;
+  bool use_roi() const;
 
 private:
   std::unique_ptr<YOLOBase> yolo_;
