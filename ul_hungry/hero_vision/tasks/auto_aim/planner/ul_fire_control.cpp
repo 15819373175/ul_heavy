@@ -38,6 +38,7 @@ const char * to_string(FireRejectReason reason) noexcept
     case FireRejectReason::kFeedbackInvalid: return "gimbal_feedback_invalid";
     case FireRejectReason::kOutputSafetyRejected: return "output_safety_rejected";
     case FireRejectReason::kLauncherNotInstalled: return "launcher_not_installed";
+    case FireRejectReason::kSpinWindowClosed: return "spin_window_closed";
     default: return "unknown";
   }
 }
@@ -177,6 +178,8 @@ FireControlDecision evaluate(
     decision.pitch_mpc_ok = plan->mpc_pitch_ok;
     decision.mpc_tracking_ok = plan->gate_mpc_tracking_ok;
     decision.plan_shoot_ok = plan->gate_plan_shoot_ok;
+    // 旋转靶命中时序窗口：普通自瞄路径 Plan::gate_spin_ok 恒为 true，不受影响。
+    decision.spin_window_ok = plan->gate_spin_ok;
     // 实际云台到位：Yaw 用 Planner 已算好的误差 + 本模块阈值复核（阈值由
     // set_fire_tolerances 下发给 Planner，两者是同一个数，取更严格者）。
     decision.gimbal_yaw_ok =
@@ -224,6 +227,9 @@ FireControlDecision evaluate(
   if (reject(decision.plan_shoot_ok, FireRejectReason::kPlanShootError)) return decision;
   if (reject(decision.gimbal_yaw_ok, FireRejectReason::kGimbalYawError)) return decision;
   if (reject(decision.gimbal_pitch_ok, FireRejectReason::kGimbalPitchError)) return decision;
+  // 旋转靶模式：云台已在位但预测命中窗口未打开（等待装甲板转到正前方）时明确拒绝。
+  // 放在输出安全层之前，避免被更早的 output_safety_rejected 掩盖真正原因。
+  if (reject(decision.spin_window_ok, FireRejectReason::kSpinWindowClosed)) return decision;
   if (reject(decision.feedback_fresh, FireRejectReason::kFeedbackInvalid)) return decision;
   if (reject(decision.output_safety_ok, FireRejectReason::kOutputSafetyRejected))
     return decision;

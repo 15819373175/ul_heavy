@@ -177,6 +177,10 @@ if(ament_cmake_FOUND AND rclcpp_FOUND AND ul_bcp_msgs_FOUND AND ul_bcp_bridge_FO
         standard_mpc_ul
         src/standard_mpc.cpp
     )
+    target_sources(standard_mpc_ul PRIVATE
+        tasks/auto_aim/spin_target/spin_target.cpp
+        tasks/auto_aim/spin_target/spin_intercept.cpp
+    )
     target_compile_definitions(
         standard_mpc_ul
         PRIVATE SP_VISION_UL_ROS2=1
@@ -583,6 +587,13 @@ add_executable(
 add_executable(
     ul_target_packet_test
     tests/ul_target_packet_test.cpp
+)
+
+# No camera, ROS executor, serial device or GUI in this test.
+add_sp_target(spin_target_test tests/spin_target_test.cpp)
+target_sources(spin_target_test PRIVATE
+    tasks/auto_aim/spin_target/spin_target.cpp
+    tasks/auto_aim/spin_target/spin_intercept.cpp
 )
 
 add_executable(

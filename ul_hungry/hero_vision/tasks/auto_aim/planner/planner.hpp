@@ -132,6 +132,8 @@ struct FireGateStats
   std::uint64_t plan_shoot_rejects{0};
   std::uint64_t gimbal_yaw_rejects{0};
   std::uint64_t gimbal_pitch_rejects{0};
+  // 旋转靶跟随+开火模式专用：命中时序窗口（plan.gate_spin_ok）未打开的帧数
+  std::uint64_t spin_window_rejects{0};
   std::uint64_t fire_true_frames{0};
 
   void reset() noexcept
@@ -140,6 +142,7 @@ struct FireGateStats
     plan_shoot_rejects = 0;
     gimbal_yaw_rejects = 0;
     gimbal_pitch_rejects = 0;
+    spin_window_rejects = 0;
     fire_true_frames = 0;
   }
 };
@@ -214,6 +217,9 @@ struct Plan
   bool gate_plan_shoot_ok = false;
   bool gate_gimbal_yaw_ok = false;
   bool gate_gimbal_pitch_ok = true;
+  // 旋转靶跟随+开火模式专用：预测弹丸到达时是否有一块板进入正前方命中窗口。
+  // 普通自瞄路径恒为 true（不参与判定，原有行为不变）。
+  bool gate_spin_ok = true;
   bool gimbal_pitch_gate_enabled = false;  // 本帧是否启用了 Pitch 到位门控
 };
 
@@ -235,6 +241,23 @@ public:
     float current_pitch);
   Plan plan(Target target, double bullet_speed, float current_yaw, float current_pitch);
   Plan plan(std::optional<Target> target, double bullet_speed, float current_yaw, float current_pitch);
+
+  // ─────────────────────────────────────────────────────────────────────
+  // 旋转靶跟随+开火：瞄准静止的“正前方拦截点”（不再追随单块装甲板）
+  //
+  // aim_yaw / aim_pitch 为 spin::intercept() 给出的原始几何瞄准角（不含本类的
+  // yaw_offset / pitch_offset，由本函数按原有标定补偿）。参考轨迹为常值，
+  // 其余 MPC 求解、pitch 保护、MPC 跟踪误差门控、规划角/云台到位门控与
+  // apply_fire_safety 全部复用原有实现。
+  //
+  // spin_window_ok = 预测弹丸到达时装甲板是否进入有效命中窗口（由 spin::intercept
+  // 计算）。它作为额外一层门控与原有门控取与：任一原有门控失败或缺弹丸时序窗口
+  // 都不会请求开火（plan.fire 与 plan.gate_spin_ok 同时反映）。
+  // 仅跟随+开火模式调用；原英雄 / UC / standard3 路径不调用，行为不变。
+  // ─────────────────────────────────────────────────────────────────────
+  Plan plan_spin(
+    double aim_yaw, double aim_pitch, ArmorName armor_name, bool spin_window_ok,
+    float current_yaw, float current_yaw_vel, float current_pitch);
 
   // MPC 求解器健康查询
   bool last_solve_ok() const { return yaw_converged_ && pitch_converged_; }
@@ -383,6 +406,12 @@ private:
 
   Plan plan_impl(
     Target target, double bullet_speed, const std::optional<Eigen::Vector3d> & gimbal_feedback);
+  // 由参考轨迹出发完成 MPC 求解、Plan 组装、pitch 保护与全部门控（plan_impl /
+  // plan_spin 共用）。spin_window_ok 仅 plan_spin 传入 false/true；plan_impl 恒为
+  // true，从而原有路径逐位不变。
+  Plan solve_and_assemble(
+    const Trajectory & traj, double yaw0, ArmorName armor_name, bool spin_window_ok,
+    const std::optional<Eigen::Vector3d> & gimbal_feedback, const Target * diag_target);
   Plan plan_quintic(
     Target target, double bullet_speed, const std::optional<Eigen::Vector3d> & gimbal_feedback);
 

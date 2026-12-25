@@ -40,6 +40,8 @@ public:
   bool diverged() const;
 
   bool convergened();
+  int armor_count() const { return armor_num_; }
+  bool convergence_latched() const { return is_converged_; }
 
   bool isinit = false;
 

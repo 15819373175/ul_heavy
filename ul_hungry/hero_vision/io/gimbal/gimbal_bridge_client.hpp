@@ -52,7 +52,7 @@ struct ClientFireDiagnostics
 class GimbalBridgeClient
 {
 public:
-  explicit GimbalBridgeClient(const std::string & ul_config_path);
+  explicit GimbalBridgeClient(const std::string & ul_config_path, bool receive_only = false);
   ~GimbalBridgeClient();
 
   GimbalBridgeClient(const GimbalBridgeClient &) = delete;

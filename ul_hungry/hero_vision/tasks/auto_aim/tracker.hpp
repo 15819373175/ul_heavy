@@ -20,6 +20,8 @@ public:
   Tracker(const std::string & config_path, Solver & solver);
 
   std::string state() const;
+  // Only inspect on the camera thread, before the next track() call.
+  const Target & diagnostic_target() const { return target_; }
 
   std::list<Target> track(
     std::list<Armor> & armors, std::chrono::steady_clock::time_point t,

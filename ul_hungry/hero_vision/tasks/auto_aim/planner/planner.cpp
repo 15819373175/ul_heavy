@@ -129,78 +129,46 @@ Planner::Planner(const std::string & config_path)
     trajectory_planner_type_ == TrajectoryPlannerType::MPC ? "mpc" : "quintic");
 }
 
-Plan Planner::plan(Target target, double bullet_speed)
-{
-  return plan_impl(target, bullet_speed, std::nullopt);
-}
-
-Plan Planner::plan_impl(
-  Target target, double bullet_speed, const std::optional<Eigen::Vector3d> & gimbal_feedback)
+// 旋转靶跟随+开火：瞄准静止的正前方拦截点（不再追随单块装甲板）。
+// 参考轨迹为常值（yaw 相对 yaw0 恒为 0，pitch 恒为 aim_pitch + pitch_offset，速度恒为 0）；
+// 其余 MPC 求解 / pitch 保护 / 门控与 plan_impl 共用 solve_and_assemble，原路径行为不变。
+Plan Planner::plan_spin(
+  double aim_yaw, double aim_pitch, ArmorName armor_name, bool spin_window_ok,
+  float current_yaw, float current_yaw_vel, float current_pitch)
 {
   debug_armor_id = -1;
-  // ── 只读诊断：每帧重置，仅保留调用方本帧请求的快照标志 ──
   const bool want_snapshot = diag_enabled_ && diag_.snapshot_requested;
   if (diag_enabled_) {
     diag_ = PlanDiag{};
     diag_.enabled = true;
     diag_.snapshot_requested = want_snapshot;
   }
-
-
-
-  // 0. Check bullet speed
-  if (bullet_speed < 10 || bullet_speed > 25) {
-    bullet_speed = 22;
+  const double yaw0 = tools::limit_rad(aim_yaw + yaw_offset_);
+  const double pitch_ref = aim_pitch + pitch_offset_;
+  if (!std::isfinite(yaw0) || !std::isfinite(pitch_ref)) {
+    // 非有限瞄准角：返回无效计划（control=false），调用方走既有 IDLE 通道。
+    return Plan{};
   }
-
-  // 1. Predict fly_time
-  Eigen::Vector3d xyz;
-  auto min_dist = 1e10;
-  for (auto & xyza : target.armor_xyza_list()) {
-    auto dist = xyza.head<2>().norm();
-    if (dist < min_dist) {
-      min_dist = dist;
-      xyz = xyza.head<3>();
-    }
-  }
-  auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
-  if (bullet_traj.unsolvable) {
-    tools::logger()->debug("[Planner] Initial bullet trajectory is unsolvable");
-    Plan invalid_plan;
-    invalid_plan.trajectory_planner_type =
-      trajectory_planner_type_ == TrajectoryPlannerType::MPC ? 0 : 1;
-    return invalid_plan;
-  }
-  target.predict(bullet_traj.fly_time);
-
-  if (trajectory_planner_type_ == TrajectoryPlannerType::QUINTIC) {
-    try {
-      return plan_quintic(target, bullet_speed, gimbal_feedback);
-    } catch (const std::exception & e) {
-      tools::logger()->debug("[Planner] Quintic target is unsolvable: {}", e.what());
-      Plan invalid_plan;
-      invalid_plan.trajectory_planner_type = 1;
-      return invalid_plan;
-    }
-  }
-
-  // 2. Get trajectory
-  // 选板只在当前帧做一次，并在整个预测时域内锁定；否则每个预测步独立按
-  // “距离最近”选板会在时域中间换板，在 pitch/yaw 参考上留下阶跃。
-  double yaw0;
   Trajectory traj;
-  try {
-    const int armor_index = select_armor_index(target);
-    const auto center_aim = calculate_aim(target, bullet_speed, armor_index);
-    debug_xyza = center_aim.xyza;
-    debug_armor_id = center_aim.armor_index;
-    yaw0 = center_aim.yaw_pitch(0);
-    traj = get_trajectory(target, yaw0, bullet_speed, armor_index);
-  } catch (const std::exception & e) {
-    tools::logger()->warn("Unsolvable target {:.2f}", bullet_speed);
-    return {false};
+  traj.row(0).setZero();
+  traj.row(1).setZero();
+  traj.row(2).setConstant(pitch_ref);
+  traj.row(3).setZero();
+  if (diag_enabled_) {
+    diag_.trajectory_valid = true;
+    diag_.trajectory = traj;
+    diag_.model_armors = 0;  // 静态拦截点没有 Target 模型
   }
+  const std::optional<Eigen::Vector3d> feedback(
+    Eigen::Vector3d(current_yaw, current_yaw_vel, current_pitch));
+  return solve_and_assemble(traj, yaw0, armor_name, spin_window_ok, feedback, nullptr);
+}
 
+// 由参考轨迹出发完成 MPC 求解、Plan 组装、pitch 保护与全部门控（plan_impl / plan_spin 共用）。
+Plan Planner::solve_and_assemble(
+  const Trajectory & traj, double yaw0, ArmorName armor_name, bool spin_window_ok,
+  const std::optional<Eigen::Vector3d> & gimbal_feedback, const Target * diag_target)
+{
   // ── 计时 ──
   auto t0 = std::chrono::steady_clock::now();
 
@@ -213,6 +181,7 @@ Plan Planner::plan_impl(
 
   yaw_solver_->work->Xref = traj.block(0, 0, 2, HORIZON);
   // 只读诊断：在 tiny_solve 之前抓取 warm start 与输入（求解后会被覆盖）
+  const bool want_snapshot = diag_enabled_ && diag_.snapshot_requested;
   if (want_snapshot) capture_axis_pre(diag_.yaw, yaw_solver_);
   int yaw_status = tiny_solve(yaw_solver_);
   bool yaw_ok = (yaw_status == 0) && (yaw_solver_->solution->solved == 1);
@@ -237,7 +206,8 @@ Plan Planner::plan_impl(
     diag_.pitch.solve_us = static_cast<double>(solve_time_us_);
     diag_.trajectory_valid = true;
     diag_.trajectory = traj;
-    diag_.model_armors = static_cast<int>(target.armor_xyza_list().size());
+    diag_.model_armors =
+      diag_target ? static_cast<int>(diag_target->armor_xyza_list().size()) : 0;
   }
 
   // ── 只在状态翻转时打日志（避免刷屏）──
@@ -317,7 +287,7 @@ Plan Planner::plan_impl(
   }
 
   // 根因修复之外的保护层：剔除单帧 pitch 异常点，并对持续跳变限速。
-  apply_pitch_target_guard(plan, target.name);
+  apply_pitch_target_guard(plan, armor_name);
 
   // ── 射击判定：MPC 优化轨迹 vs 参考轨迹的跟踪误差 ──
   constexpr int shoot_offset = 2;
@@ -338,13 +308,92 @@ Plan Planner::plan_impl(
   // 门控 1 的拒绝计数：只在“两轴都收敛、纯粹因为跟踪误差”时计一票。
   if (yaw_ok && pitch_ok && !plan.gate_mpc_tracking_ok) ++fire_gate_stats_.mpc_tracking_rejects;
 
-  plan.fire = plan.gate_mpc_tracking_ok;
+  // 旋转靶命中时序窗口：只作为额外门控与原有门控取与（普通自瞄路径恒为 true）。
+  plan.gate_spin_ok = spin_window_ok;
+  if (plan.gate_mpc_tracking_ok && !spin_window_ok) ++fire_gate_stats_.spin_window_rejects;
+  plan.fire = plan.gate_mpc_tracking_ok && spin_window_ok;
   plan.fire_before_safety_gate = plan.fire;
   apply_fire_safety(plan, true, gimbal_feedback);
   plan.fire_gate_suppressed = plan.fire_before_safety_gate && !plan.fire;
   if (plan.fire) ++fire_gate_stats_.fire_true_frames;
 
   return plan;
+}
+
+
+Plan Planner::plan(Target target, double bullet_speed)
+{
+  return plan_impl(target, bullet_speed, std::nullopt);
+}
+
+Plan Planner::plan_impl(
+  Target target, double bullet_speed, const std::optional<Eigen::Vector3d> & gimbal_feedback)
+{
+  debug_armor_id = -1;
+  // ── 只读诊断：每帧重置，仅保留调用方本帧请求的快照标志 ──
+  const bool want_snapshot = diag_enabled_ && diag_.snapshot_requested;
+  if (diag_enabled_) {
+    diag_ = PlanDiag{};
+    diag_.enabled = true;
+    diag_.snapshot_requested = want_snapshot;
+  }
+
+
+
+  // 0. Check bullet speed
+  if (bullet_speed < 10 || bullet_speed > 25) {
+    bullet_speed = 22;
+  }
+
+  // 1. Predict fly_time
+  Eigen::Vector3d xyz;
+  auto min_dist = 1e10;
+  for (auto & xyza : target.armor_xyza_list()) {
+    auto dist = xyza.head<2>().norm();
+    if (dist < min_dist) {
+      min_dist = dist;
+      xyz = xyza.head<3>();
+    }
+  }
+  auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
+  if (bullet_traj.unsolvable) {
+    tools::logger()->debug("[Planner] Initial bullet trajectory is unsolvable");
+    Plan invalid_plan;
+    invalid_plan.trajectory_planner_type =
+      trajectory_planner_type_ == TrajectoryPlannerType::MPC ? 0 : 1;
+    return invalid_plan;
+  }
+  target.predict(bullet_traj.fly_time);
+
+  if (trajectory_planner_type_ == TrajectoryPlannerType::QUINTIC) {
+    try {
+      return plan_quintic(target, bullet_speed, gimbal_feedback);
+    } catch (const std::exception & e) {
+      tools::logger()->debug("[Planner] Quintic target is unsolvable: {}", e.what());
+      Plan invalid_plan;
+      invalid_plan.trajectory_planner_type = 1;
+      return invalid_plan;
+    }
+  }
+
+  // 2. Get trajectory
+  // 选板只在当前帧做一次，并在整个预测时域内锁定；否则每个预测步独立按
+  // “距离最近”选板会在时域中间换板，在 pitch/yaw 参考上留下阶跃。
+  double yaw0;
+  Trajectory traj;
+  try {
+    const int armor_index = select_armor_index(target);
+    const auto center_aim = calculate_aim(target, bullet_speed, armor_index);
+    debug_xyza = center_aim.xyza;
+    debug_armor_id = center_aim.armor_index;
+    yaw0 = center_aim.yaw_pitch(0);
+    traj = get_trajectory(target, yaw0, bullet_speed, armor_index);
+  } catch (const std::exception & e) {
+    tools::logger()->warn("Unsolvable target {:.2f}", bullet_speed);
+    return {false};
+  }
+
+  return solve_and_assemble(traj, yaw0, target.name, true, gimbal_feedback, &target);
 }
 
 Plan Planner::plan(std::optional<Target> target, double bullet_speed)

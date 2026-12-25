@@ -28,7 +28,7 @@ std::int64_t GimbalBridgeClient::now_us()
   return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
 }
 
-GimbalBridgeClient::GimbalBridgeClient(const std::string & ul_config_path)
+GimbalBridgeClient::GimbalBridgeClient(const std::string & ul_config_path, bool receive_only)
 {
   const auto yaml = tools::load(ul_config_path);
   default_bullet_speed_mps_ = tools::read<double>(yaml, "default_bullet_speed_mps");
@@ -103,8 +103,11 @@ GimbalBridgeClient::GimbalBridgeClient(const std::string & ul_config_path)
   rclcpp::ExecutorOptions executor_options;
   executor_options.context = context_;
   executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(executor_options);
-  command_pub_ = node_->create_publisher<ul_bcp_msgs::msg::GimbalCommand>(
-    command_topic, rclcpp::QoS(20));
+  // A diagnostic client never advertises a command topic, even during shutdown.
+  if (!receive_only) {
+    command_pub_ = node_->create_publisher<ul_bcp_msgs::msg::GimbalCommand>(
+      command_topic, rclcpp::QoS(20));
+  }
   feedback_sub_ = node_->create_subscription<ul_bcp_msgs::msg::GimbalFeedback>(
     feedback_topic, rclcpp::QoS(20),
     [this](ul_bcp_msgs::msg::GimbalFeedback::ConstSharedPtr message) {

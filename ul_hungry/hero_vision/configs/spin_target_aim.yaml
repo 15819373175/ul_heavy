@@ -1,0 +1,178 @@
+# enemy_color: "red"
+enemy_color: "blue"
+
+#####-----神经网络参数-----#####
+yolo_name: yolov5
+classify_model: assets/tiny_resnet.onnx
+yolo11_model_path: assets/yolo11.xml
+yolov8_model_path: assets/yolov8.xml
+yolov5_model_path: assets/yolov5.xml
+device: CPU
+min_confidence: 0.40
+score_threshold: 0.50
+use_traditional: true
+
+#####-----ROI-----#####
+roi:
+  x: 212
+  y: 440
+  width: 1200
+  height: 800
+
+use_roi: true
+
+#####-----传统方法参数-----#####
+threshold: 150
+max_angle_error: 45 # degree
+min_lightbar_ratio: 1.5
+max_lightbar_ratio: 20
+min_lightbar_length: 8
+min_armor_ratio: 1
+max_armor_ratio: 5
+max_side_ratio: 1.5
+max_rectangular_error: 25 # degree
+
+#####-----tracker参数-----#####
+min_detect_count: 5
+max_temp_lost_count: 15
+outpost_max_temp_lost_count: 75
+detect_miss_tolerance: 8
+spin_max_temp_lost_count: 60
+spin_w_threshold: 0.8
+
+#####-----aimer参数-----#####
+# yaw_offset: 0 # degree -2.5
+# pitch_offset: 6.5 # degree 2
+yaw_offset: -0.2 # degree calibrated 3m further -5cm left  0.5 -2.5 偏左 -4.2 右边 -3.0 偏右 1.0 0.8
+pitch_offset: 3.0 # degree 13.4 6.5 偏上 5 偏下 7特别高 3.2
+comming_angle: 55 # degree
+leaving_angle: 20 # degree
+decision_speed: 5 # rad/s
+high_speed_delay_time: 0.3 # s
+low_speed_delay_time: 0.10 # s planner use this value
+
+#-0.2 3.0
+#####-----shooter参数-----#####
+first_tolerance: 3 # 近距离射击容差，degree
+second_tolerance: 2 # 远距离射击容差，degree
+judge_distance: 2 #距离判断阈值
+auto_fire: true # 是否由自瞄控制射击
+
+camera_name: "hikrobot"
+# 调亮：曝光 30 ms + 增益 23.9 dB 已贴近硬件上限（30 fps 下曝光上限约 33 ms）。
+# 历史标定（室内开灯）：30 ms / gain 23.9 下画面平均灰度约 80，墙面约 156，99% 像素约 232。
+# MV-CA020-10UC 实测 Gain 上限约 23.98 dB（24 会报参数超范围，日志报
+# MV_CC_SetFloatValue("Gain", ...) failed: 0x80000102，需保持在 <=23.9）。
+# 实弹场地很暗（平均灰度仅 ~6），曝光/增益已无余量，改由驱动内 gamma LUT 提亮暗部：
+# 实测 gamma 0.8 后 mean 5.7->11.3、median 5->11、p99 13->23、高光 max 253 不变（不掉帧率）；
+# 传统检测 threshold 150 等效原始灰度约 118，该亮度区间像素占比 <0.01%，不会引入误检。
+exposure_ms: 30.00
+gain: 23.9
+gamma: 0.8
+vid_pid: "2bdf:0001"
+
+#  1  0  0
+#  0  1  0
+#  0  0  1
+R_gimbal2imubody: [1, 0, 0, 0, 1, 0, 0, 0, 1]
+
+# 相机内参 (MV-CA020-10UC, SN: G42213720, 1624x1240, 2026-12-23, MATLAB 标定)
+# 平均重投影误差: 0.1430 px (未开启切向畸变)
+# image_width: 1624, image_height: 1240
+camera_matrix: [1835.87473127532, 0.0, 799.042991953845, 0.0, 1833.19427239077, 634.524196963538, 0.0, 0.0, 1.0]
+distort_coeffs: [-0.0397079549539515, 0.10463894123726, 0.0, 0.0, 0.0]
+
+# 相机相对 pitch 中心：前 23.44、右 65.23、上 80.27 mm
+# R 按行主序填写（3x3）：
+#   [ 0,  0,  1]
+#   [-1,  0,  0]
+#   [ 0, -1,  0]
+R_camera2gimbal: [0, 0, 1, -1, 0, 0, 0, -1, 0]
+t_camera2gimbal: [0.02344, -0.06523, 0.08027]
+
+#####-----cboard参数-----#####
+quaternion_canid: 0x100
+bullet_speed_canid: 0x101
+send_canid: 0xff
+can_interface: "can0"
+
+#####-----gimbal参数-----#####
+com_port: "/dev/ttyACM0"
+yaw_kp: 0
+yaw_kd: 0
+pitch_kp: 0
+pitch_kd: 0
+
+#####-----planner-----#####
+fire_thresh: 0.0035
+
+planner:
+  trajectory_type: "mpc"  # "mpc" or "quintic"
+  quintic:
+    min_duration: 0.020
+    max_duration: 0.150
+    duration_step: 0.005
+    sample_dt: 0.001
+    max_yaw_vel: 6.28         # rad/s, TODO: calibrate on the real gimbal
+    max_yaw_acc: 50
+    switch_yaw_threshold: 0.0873  # rad
+  fire:
+    max_plan_shoot_error: 0.0035   # rad
+    max_gimbal_shoot_error: 0.05236  # rad
+
+max_yaw_acc: 10
+max_yaw_vel: 3.5
+Q_yaw: [9e6, 0]
+R_yaw: [1]
+
+max_pitch_acc: 100
+Q_pitch: [9e6, 0]
+R_pitch: [1]
+
+#####-----buff_detector参数-----#####
+model: "assets/yolo11_buff_int8.xml"
+
+#####-----buff_aimer参数-----#####
+fire_gap_time: 0.700   # s
+predict_time: 0.120     # s
+frame_rate: 30
+
+
+# ── 旋转靶：跟随 + 开火模式（新增模式，只用于本文件）────────────────────────
+# 本文件 = configs/spin_target.yaml 的副本，除 spin_target.diagnostics_only 外完全相同。
+#   * 模型：只支持四板、等高、外法线模型；仍使用原始 EKF 估计，不改跟踪/规划参数。
+#   * 链路：diagnostics_only: false 时，standard_mpc_ul 走与 configs/standard3.yaml
+#     完全相同的 UL 自瞄/火控链路：
+#       Tracker -> TargetPacket -> Planner(MPC) -> LossHold -> 输出安全 -> 火控门控
+#       -> GimbalBridgeClient.send -> 0x22（mode / 云台角 / 开火请求）
+#     开火门控（target_stale_ms / 弹速可信 / MPC 收敛 / 规划角 / 云台到位 / 0x24
+#     can_fire / 发射机构安装）全部来自 configs/ul_bridge_client.yaml，与 standard3 一致。
+#   * 唯一附加项：下发的 0x22 mode 字节置 spin_target 标志（bit7），下位机据此
+#     切换旋转靶（小陀螺）云台 PID；standard3 路径该位恒为 0，行为不变。
+#   * 诊断叠加层与 spin_* telemetry 在本模式下同样保留。
+spin_target:
+  enabled: true
+  armor_count: 4
+  equal_height: true
+  outward_facing: true
+  use_original_ekf: true
+  estimate_radius: true
+  estimate_omega: true
+  debug_overlay: true
+  show_rotation_center: true
+  show_estimated_armors: true
+  show_ekf_status: true
+  enable_plotjuggler: true
+  enable_diagnostics_log: true
+  diagnostics_only: false   # false = 跟随+开火模式（true 为原诊断模式，见 spin_target.yaml）
+  # Diagnostic tolerance in metres, not an EKF constraint.
+  height_tolerance_m: 0.03
+
+  # ── 正前方拦截 / 等待 / 提前开火（仅跟随+开火模式使用，见 spin_intercept.hpp）──
+  # 瞄准旋转中心方向（圆周正前方拦截点），等待预测中的装甲板转到正前方再提前请求开火。
+  # 视觉决策 -> 弹丸实际出膛的额外延迟补偿（s）。0 = 不补偿；时序里已自动包含弹丸飞行时间。
+  # 需按实车（相机/规划/通信/H723 击发延迟）标定；未标定前保持 0，不要凭经验填大值。
+  fire_lead_latency_s: 0.0
+  # 装甲板有效宽度（m）。命中窗口半宽 = armor_width_m / 2：
+  # 预测到达时刻板中心切向偏差 |r*sin(err)| <= 半宽 且外法线朝向枪口 => 命中窗口打开。
+  armor_width_m: 0.135

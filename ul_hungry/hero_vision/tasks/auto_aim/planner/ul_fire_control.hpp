@@ -51,6 +51,7 @@ enum class FireRejectReason : int
   kFeedbackInvalid = 11,         // 0x23 云台反馈无效 / 过期
   kOutputSafetyRejected = 12,    // UL 输出安全层否决
   kLauncherNotInstalled = 13,    // 发射机构未安装（视觉只做瞄准）
+  kSpinWindowClosed = 14,        // 旋转靶模式：预测弹丸到达时装甲板未进入正前方命中窗口
 };
 
 const char * to_string(FireRejectReason reason) noexcept;
@@ -181,6 +182,8 @@ struct FireControlDecision
   bool feedback_fresh{false};
   bool output_safety_ok{false};
   bool launcher_installed{false};
+  // 旋转靶模式命中时序窗口（Plan::gate_spin_ok）。普通自瞄路径恒为 true。
+  bool spin_window_ok{true};
 };
 
 // 纯函数：按固定顺序逐层判定，返回第一个失败层作为 reason。

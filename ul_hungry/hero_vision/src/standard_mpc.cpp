@@ -20,6 +20,7 @@
 #include <thread>
 
 #include "io/camera.hpp"
+#include "tasks/auto_aim/spin_target/spin_target_config.hpp"
 #include "io/dm_imu/dm_imu.hpp"
 #ifdef SP_VISION_UL_ROS2
 #include "io/gimbal/gimbal_bridge_client.hpp"
@@ -29,6 +30,7 @@
 #include "tasks/auto_aim/planner/ul_loss_hold.hpp"
 #include "tools/ul_run_logger.hpp"
 #include "tools/vision_sink.hpp"
+#include "tasks/auto_aim/spin_target/spin_target.hpp"
 #else
 #include "io/gimbal/gimbal.hpp"
 #endif
@@ -92,6 +94,12 @@ struct DebugHud
   std::atomic<float> bullet_speed{0.0F};
   std::atomic<int> bullet_speed_source{0};
   std::atomic<bool> bullet_speed_trusted{false};
+  // 旋转靶跟随+开火（仅 spin_aim）：正前方命中窗口等待状态
+  std::atomic<bool> spin_aim_mode{false};
+  std::atomic<bool> spin_window_open{false};
+  std::atomic<int> spin_best_plate{-1};
+  std::atomic<float> spin_best_error_deg{0.0F};
+  std::atomic<float> spin_time_to_window{0.0F};
 };
 
 cv::Rect armor_box(const auto_aim::Armor & armor)
@@ -222,6 +230,32 @@ int main(int argc, char * argv[])
     return 0;
   }
 
+  auto_aim::spin::Config spin_cfg;
+  try {
+    spin_cfg = auto_aim::spin::Config::load(config_path);
+  } catch (const std::exception & e) {
+    tools::logger()->error("[spin_target] {}", e.what());
+    return 2;
+  }
+  const bool spin_only = spin_cfg.enabled && spin_cfg.diagnostics_only;
+  // ── 新增的旋转靶跟随+开火模式 ──────────────────────────────────────────
+  // spin_target.enabled=true 且 diagnostics_only=false：
+  // 与 standard3.yaml 完全相同的 UL 自瞄/火控链路（TargetPacket / Planner MPC /
+  // LossHold / 输出安全 / 火控门控 / 0x22），仅额外做三件事：
+  //   1) 下发的 0x22 mode 字节置 spin_target(bit7) 标志（下位机切换旋转靶 PID）；
+  //   2) 保留旋转靶诊断快照 / telemetry / 叠加层；
+  //   3) 模型仍是同一份 4 板等高等外法线 EKF，不改动任何跟踪或规划参数。
+  // diagnostics_only=true（configs/spin_target.yaml）与 spin_target 未启用
+  // （configs/standard3.yaml）两条原路径的行为完全不变。
+  [[maybe_unused]] const bool spin_aim = spin_cfg.enabled && !spin_cfg.diagnostics_only;
+  // 旋转靶正前方拦截 / 提前开火参数（诊断模式与跟随+开火模式共用同一套几何定义）
+  [[maybe_unused]] const auto spin_intercept_cfg = spin_cfg.intercept_config();
+#ifndef SP_VISION_UL_ROS2
+  if (spin_cfg.enabled) {
+    tools::logger()->error("spin_target requires standard_mpc_ul");
+    return 2;
+  }
+#endif
   tools::Exiter exiter;
   tools::Plotter plotter;
 
@@ -247,7 +281,14 @@ int main(int argc, char * argv[])
   long long diag_seq=0;
   pd::active=true;
 
-  io::GimbalBridgeClient gimbal(ul_config_path);
+  auto_aim::spin::Diagnostics spin(spin_cfg);
+  auto_aim::spin::Snapshot spin_frame;
+  auto_aim::spin::InterceptResult spin_intercept;
+  if (spin_only) tools::logger()->info("[spin_target] DIAGNOSTICS ONLY; no command publisher");
+  if (spin_aim)
+    tools::logger()->info(
+      "[spin_target] FOLLOW+FIRE：复用 standard3 的 UL 自瞄/火控链路，0x22 mode 置 spin_target(bit7)");
+  io::GimbalBridgeClient gimbal(ul_config_path, spin_only);
   gimbal.set_comm_callbacks({
     [&run_log](const tools::ul::CommandTxSample & sample) {
       run_log.log_command_tx(sample);
@@ -332,6 +373,7 @@ int main(int argc, char * argv[])
 #endif
 
   auto plan_thread = std::thread([&]() {
+    if (spin_only) return;  // no planner loop, hold or control path in diagnostics
     auto t0 = std::chrono::steady_clock::now();
     uint16_t last_bullet_count = 0;
 
@@ -357,7 +399,7 @@ int main(int argc, char * argv[])
     uint64_t ul_client_fire_requests = 0;
     // 规划结束时弹速证据失效（实测过期 / 换源 / 变值）导致本帧禁止开火的次数
     uint64_t ul_speed_evidence_invalidations = 0;
-    std::array<uint64_t, 14> ul_fire_reject_reason_count{};
+    std::array<uint64_t, 15> ul_fire_reject_reason_count{};
     auto ul_last_fire_log = std::chrono::steady_clock::now();
 #endif
 
@@ -380,7 +422,42 @@ int main(int argc, char * argv[])
           static_cast<auto_aim::ul::BulletSpeedSource>(speed_snapshot.source);
         speed_evidence_start.measured_fresh = speed_snapshot.measured_fresh;
         // 实际云台状态只用于安全开火门控；MPC 本身保持开环中心点轨迹规划。
-        auto plan = planner.plan(target, speed_snapshot.mps, gs.yaw, gs.yaw_vel, gs.pitch);
+        // ── 旋转靶跟随+开火（spin_aim 且设了 target）────────────────────────────
+        // 不追随单块装甲板：用同一份 4 板 EKF 状态求“旋转中心方向 / 圆周正前方拦截点”，
+        // 云台稳定瞄准该点（静止参考轨迹），并按预测弹丸到达时装甲板是否进入正前方
+        // 命中窗口决定是否提前请求开火。门控、MPC、输出安全、0x22 链路全部复用原有实现。
+        auto_aim::spin::InterceptResult intercept;
+        auto plan = [&]() {
+          if (!spin_aim) {
+            return planner.plan(target, speed_snapshot.mps, gs.yaw, gs.yaw_vel, gs.pitch);
+          }
+          if (!target.has_value()) return auto_aim::Plan{};
+          const double state_age_s = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - packet.frame_time).count();
+          auto_aim::spin::InterceptInput spin_input;
+          spin_input.x = target->ekf_x();
+          spin_input.armor_count = target->armor_count();
+          spin_input.converged = target->convergence_latched();
+          spin_input.diverged = target->diverged();
+          spin_input.bullet_speed = speed_snapshot.mps;
+          spin_input.state_age_s = state_age_s;
+          intercept = auto_aim::spin::intercept(spin_input, spin_intercept_cfg);
+          if (!intercept.valid) {
+            planner.debug_armor_id = -1;
+            return auto_aim::Plan{};  // fail-closed：无有效拦截点 -> 无控制（IDLE）
+          }
+          return planner.plan_spin(
+            intercept.front_yaw, intercept.front_pitch, target->name, intercept.in_window,
+            gs.yaw, gs.yaw_vel, gs.pitch);
+        }();
+        hud.spin_aim_mode.store(spin_aim);
+        hud.spin_window_open.store(spin_aim && intercept.in_window);
+        hud.spin_best_plate.store(intercept.best_plate);
+        hud.spin_best_error_deg.store(static_cast<float>(intercept.best_angular_error * kRadToDeg));
+        hud.spin_time_to_window.store(
+          spin_aim && std::isfinite(intercept.time_to_window_s)
+            ? static_cast<float>(intercept.time_to_window_s)
+            : -1.0F);
 #else
         auto target = target_queue.front();
         auto gs = gimbal.state();
@@ -409,7 +486,7 @@ int main(int argc, char * argv[])
         if (!gimbal.is_gimbal_alive()) {
 #ifdef SP_VISION_UL_ROS2
           loss_hold.reset();
-          gimbal.send(false, false, 0, 0, 0, 0, false, packet.frame_id);
+          gimbal.send(false, false, 0, 0, 0, 0, spin_aim, packet.frame_id);
 #else
           gimbal.send(false, false, 0, 0, 0, 0);
 #endif
@@ -429,7 +506,7 @@ int main(int argc, char * argv[])
             // Position hold is always non-firing, including the first missed frame.
             fire_output.reason = auto_aim::ul::FireRejectReason::kTargetStale;
             gimbal.send(true, false, static_cast<float>(decision.yaw), 0, 0,
-                        static_cast<float>(decision.pitch), false, packet.frame_id);
+                        static_cast<float>(decision.pitch), spin_aim, packet.frame_id);
           } else if (decision.allow_control && output == HoldOutput::Live) {
             // ── 视觉侧火控判定（与 ul_offline_link_test 共用同一实现）──
             // 1) MPC 与输出安全检查完成后，按当前 steady_clock 重新计算真实观测年龄
@@ -488,14 +565,16 @@ int main(int argc, char * argv[])
             // gimbal.send 的 fire 参数语义 = vision_wants_fire；
             // 客户端还会检查 launcher_installed 与可信新鲜的 0x24 can_fire，
             // 不满足时自动降级为 mode=1（继续跟踪，不请求开火）。
+            // spin_aim 模式下最后一个标志位置 1（0x22 mode bit7 = spin_target），
+            // standard3 路径保持 false，行为不变。
             gimbal.send(
               true, fire.vision_wants_fire, static_cast<float>(decision.yaw),
               static_cast<float>(decision.yaw_velocity),
               static_cast<float>(decision.yaw_acceleration), static_cast<float>(decision.pitch),
-              false, packet.frame_id);
+              spin_aim, packet.frame_id);
           } else {
             // 现有无效控制 / IDLE 通道：不下发异常角度、速度或加速度。
-            gimbal.send(false, false, 0, 0, 0, 0, false, packet.frame_id);
+            gimbal.send(false, false, 0, 0, 0, 0, spin_aim, packet.frame_id);
             if (decision.reason != auto_aim::ul::RejectReason::kNoPlan) {
               ++ul_reject_count;
               ul_last_reject = decision.reason;
@@ -635,6 +714,29 @@ int main(int argc, char * argv[])
         data["fire_reason"] = static_cast<int>(fire_output.reason);
         data["launcher_installed"] = fire_output.launcher_installed ? 1 : 0;
 
+        // ── 旋转靶跟随+开火：本帧规划实际使用的拦截点 / 命中窗口 / 时序门控 ──
+        // （相机线程的 spin_aim_* 是帧时刻预测，这里 spin_plan_* 是规划线程当帧控制判定）
+        data["spin_aim_mode"] = spin_aim ? 1 : 0;
+        if (spin_aim) {
+          data["spin_gate_spin_ok"] = plan.gate_spin_ok ? 1 : 0;
+          data["spin_plan_valid"] = intercept.valid ? 1 : 0;
+          data["spin_plan_status"] = intercept.status;
+          data["spin_plan_window_open"] = intercept.in_window ? 1 : 0;
+          data["spin_plan_best_plate"] = intercept.best_plate;
+          data["spin_plan_best_error_deg"] = intercept.best_angular_error * kRadToDeg;
+          data["spin_plan_hit_angle_deg"] = intercept.hit_angle * kRadToDeg;
+          data["spin_plan_window_duration_s"] =
+            std::isfinite(intercept.window_duration_s) ? intercept.window_duration_s : -1.0;
+          data["spin_plan_time_to_window_s"] =
+            std::isfinite(intercept.time_to_window_s) ? intercept.time_to_window_s : -1.0;
+          data["spin_plan_front_x_m"] = intercept.front_point.x();
+          data["spin_plan_front_y_m"] = intercept.front_point.y();
+          data["spin_plan_front_z_m"] = intercept.front_point.z();
+          data["spin_plan_flight_time_s"] = intercept.flight_time_s;
+          data["spin_plan_meet_delay_s"] = intercept.meet_delay_s;
+          data["spin_plan_state_age_s"] = intercept.state_age_s;
+        }
+
         const auto comm = gimbal.comm_telemetry();
         data["tx_0x22_interval_ms"] = comm.has_tx_0x22 ? comm.tx_0x22_interval_ms : -1.0;
         data["tx_0x22_mode"] = static_cast<int>(comm.tx_0x22_mode);
@@ -709,7 +811,12 @@ int main(int argc, char * argv[])
 
   while (!exiter.exit()) {
     mode = gimbal.mode();
-    if (mode.load() != io::GimbalMode::AUTO_AIM) hud.armor_count.store(0);
+    if (mode.load() != io::GimbalMode::AUTO_AIM) {
+      hud.armor_count.store(0);
+      // 非 AUTO_AIM 时不再显示旋转靶等待中的命中窗口（避免沿用上一帧状态）
+      hud.spin_aim_mode.store(false);
+      hud.spin_window_open.store(false);
+    }
 
     if (last_mode != mode) {
       tools::logger()->info("Switch to {}", gimbal.str(mode));
@@ -790,7 +897,7 @@ int main(int argc, char * argv[])
     solver.set_R_gimbal2world(q);
 
     /// 自瞄
-    if (mode.load() == io::GimbalMode::AUTO_AIM) {
+    if (spin_only || mode.load() == io::GimbalMode::AUTO_AIM) {
       // 框选 ROI 期间暂停检测并向 Planner 送入空目标，避免误控制/误击发。
       const bool roi_dragging = show_debug && roi_ui.dragging;
       auto armors = roi_dragging ? std::list<auto_aim::Armor>{} : yolo.detect(img);
@@ -803,6 +910,31 @@ int main(int argc, char * argv[])
       diag["track_done_ns"]=pd::ns();
       diag["state"]=tracker.state();
       if(!targets.empty())diag["track_x"]=pd::vec(targets.front().ekf_x());
+      // 诊断模式与跟随+开火模式都生成旋转靶快照（跟随模式用于叠加层与 telemetry）。
+      if (spin_cfg.enabled) {
+        const bool pose = alive && diag.value("q_source", std::string{}) != "identity";
+        spin_frame = spin.capture(tracker, frame_id, t, roi_dragging, pose);
+        // 正前方拦截点 / 到达时刻预测板位 / 命中窗口：与规划线程共用同一份纯函数
+        // （这里按帧时刻 state_age=0 计算，仅用于叠加层与 telemetry，不参与控制/火控）。
+        spin_intercept = auto_aim::spin::InterceptResult{};
+        if (spin_frame.x.size() == 11) {
+          auto_aim::spin::InterceptInput spin_input;
+          spin_input.x = spin_frame.x;
+          spin_input.armor_count = spin_frame.count;
+          spin_input.converged = spin_frame.converged;
+          spin_input.diverged = spin_frame.diverged;
+          spin_input.bullet_speed = gimbal.bullet_speed_status().mps;
+          spin_input.state_age_s = 0.0;
+          spin_intercept = auto_aim::spin::intercept(spin_input, spin_intercept_cfg);
+        }
+        hud.has_target.store(!targets.empty());
+        if (spin_cfg.enable_diagnostics_log || spin_cfg.enable_plotjuggler) {
+          auto sample = spin_frame.telemetry();
+          sample.update(spin_intercept.telemetry());
+          if (spin_cfg.enable_diagnostics_log) run_log.log_telemetry(sample);
+          if (spin_cfg.enable_plotjuggler) plotter.plot(sample);
+        }
+      }
       if(record_video)unmarked=img.clone();
 #endif
 
@@ -871,7 +1003,7 @@ int main(int argc, char * argv[])
                                                   : tracker.last_observation_time();
       packet.frame_time = t;
       packet.frame_id = frame_id;
-      target_queue.push(packet);
+      if (!spin_only) target_queue.push(packet);
 #else
       if (!targets.empty())
         target_queue.push(targets.front());
@@ -999,6 +1131,19 @@ int main(int argc, char * argv[])
           comm.shoot_can_fire ? "1" : "0",
           tools::ul::reject_reason_name(comm.shoot_reject_reason)),
         {10, y + 150}, cv::Scalar(200, 200, 200), 0.5, 1);
+      if (hud.spin_aim_mode.load()) {
+        const bool spin_open = hud.spin_window_open.load();
+        const float wait = hud.spin_time_to_window.load();
+        const std::string wait_text =
+          wait >= 0.0F ? fmt::format("{:.2f} s", wait) : std::string("--");
+        tools::draw_text(
+          img,
+          fmt::format(
+            "SPIN  window:{}  plate:{}  err:{:.1f} deg  wait:{}",
+            spin_open ? "OPEN" : "CLOSED", hud.spin_best_plate.load(),
+            hud.spin_best_error_deg.load(), wait_text),
+          {10, y + 176}, spin_open ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 165, 255), 0.55, 1);
+      }
 #else
       tools::draw_text(
         img,
@@ -1042,6 +1187,10 @@ int main(int argc, char * argv[])
       roi_ui.image_size = img.size();
       roi_ui.display_scale =
         img.cols > 0 ? static_cast<double>(display.cols) / static_cast<double>(img.cols) : 1.0;
+#ifdef SP_VISION_UL_ROS2
+      if (spin_cfg.enabled)
+        spin.overlay(display, spin_frame, solver, roi_ui.display_scale, &spin_intercept);
+#endif
       cv::imshow("standard_mpc", display);
       const int key = cv::waitKey(1);
       if (key == 'q' || key == 27) break;
@@ -1054,7 +1203,7 @@ int main(int argc, char * argv[])
 
   quit = true;
   if (plan_thread.joinable()) plan_thread.join();
-  gimbal.send(false, false, 0, 0, 0, 0);
+  if (!spin_only) gimbal.send(false, false, 0, 0, 0, 0);
 
   return 0;
 }
